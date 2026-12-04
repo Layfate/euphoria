@@ -70,6 +70,40 @@ jobs:
       - name: Build installers
         run: npx tauri build ${{ matrix.args }}
 
+      # Start the built app against an empty home, make sure it stays up, and keep a screenshot.
+      - name: Smoke test (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get install -y xvfb dbus-x11 imagemagick
+          mkdir -p "$RUNNER_TEMP/home" shots
+          export EUPHORIA_USER_HOME="$RUNNER_TEMP/home"
+          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash -c '
+            src-tauri/target/release/Euphoria & pid=$!
+            sleep 15
+            import -window root shots/linux.png
+            kill -0 $pid || { echo "Euphoria exited early"; exit 1; }
+            kill $pid'
+          test -d "$RUNNER_TEMP/home/.euphoria"
+
+      - name: Smoke test (macOS)
+        if: matrix.name == 'macos'
+        run: |
+          mkdir -p "$RUNNER_TEMP/home" shots
+          export EUPHORIA_USER_HOME="$RUNNER_TEMP/home"
+          "${{ matrix.bundle }}/macos/Euphoria.app/Contents/MacOS/Euphoria" & pid=$!
+          sleep 15
+          screencapture -x shots/macos.png || true
+          kill -0 $pid || { echo "Euphoria exited early"; exit 1; }
+          kill $pid
+          test -d "$RUNNER_TEMP/home/.euphoria"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.name != 'windows'
+        with:
+          name: screenshot-${{ matrix.name }}
+          path: shots/*
+          if-no-files-found: ignore
+
       - name: Collect installers
         shell: bash
         run: |
