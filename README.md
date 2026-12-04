@@ -1,19 +1,23 @@
 <div align="center">
 
-<img src="docs/logo.png" alt="Euphoria logo" width="120" height="120" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/wordmark-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/wordmark-light.png" />
+  <img src="docs/wordmark-dark.png" alt="Euphoria" width="380" />
+</picture>
 
-# Euphoria
+<br />
+<br />
 
 **One home for all your AI agent accounts.**
 
 Run Claude Code, Codex, Grok and OpenRouter side by side, share one set of skills, MCP servers, plugins and secrets between them, and watch every session as a live graph that costs zero tokens.
 
-[![Release](https://img.shields.io/github/v/release/Layfate/euphoria?style=flat-square&color=6467f2&label=release)](https://github.com/Layfate/euphoria/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Layfate/euphoria/total?style=flat-square&color=10a37f)](https://github.com/Layfate/euphoria/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)](#-download)
-[![Tauri](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
-[![Rust](https://img.shields.io/badge/Rust-back%20end-b7410e?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-React%2019-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+<a href="https://github.com/Layfate/euphoria/releases/latest"><img src="docs/badges/release.svg" alt="Release v0.1.0" /></a>
+<a href="#-download"><img src="docs/badges/platform.svg" alt="Platform: Windows 10 | 11" /></a>
+<a href="https://tauri.app"><img src="docs/badges/tauri.svg" alt="Tauri 2" /></a>
+<a href="https://www.rust-lang.org"><img src="docs/badges/rust.svg" alt="Rust core" /></a>
+<a href="https://www.typescriptlang.org"><img src="docs/badges/typescript.svg" alt="TypeScript, React 19" /></a>
 
 [**Download**](https://github.com/Layfate/euphoria/releases/latest) ·
 [Features](#-features) ·
