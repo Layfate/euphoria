@@ -85,7 +85,7 @@ export function SettingsView() {
       </section>
       <section className="set-section">
         <h3>Data</h3>
-        <p className="hint">Everything lives on this PC in <code>{root}</code>. Nothing is uploaded anywhere.</p>
+        <p className="hint">Everything lives on this computer in <code>{root}</code>. Nothing is uploaded anywhere.</p>
         <div className="row gap">
           <Btn kind="line" icon="folder" onClick={() => api.openPath(root)}>Open data folder</Btn>
           <Btn kind="line" icon="history" onClick={() => api.openPath(joinPath(root, 'backups'))}>Open backups</Btn>

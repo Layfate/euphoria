@@ -40,7 +40,7 @@ export function EnvView() {
     <div className="page env-page">
       <PageHead
         title="Env & Secrets"
-        sub={`${vars.length} variable${vars.length === 1 ? '' : 's'}${secrets ? `, ${secrets} secret${secrets === 1 ? '' : 's'}` : ''}. Shared with every agent and MCP server that reads \${VAR}; secrets are encrypted on this PC and handed only to the processes that need them.`}
+        sub={`${vars.length} variable${vars.length === 1 ? '' : 's'}${secrets ? `, ${secrets} secret${secrets === 1 ? '' : 's'}` : ''}. Shared with every agent and MCP server that reads \${VAR}; secrets are encrypted on this computer and handed only to the processes that need them.`}
       >
         <Btn kind="line" icon="upload" onClick={() => setImporting(true)}>Import .env</Btn>
         <Btn kind="line" icon="download" onClick={() => setExporting(true)}>Export</Btn>

@@ -363,7 +363,7 @@ export function ImportModal({ onClose, firstRun }: { onClose: () => void; firstR
         </>
       }
     >
-      {firstRun && <p className="hint">Euphoria found these agent folders on this PC. Import them and each one opens already signed in, as the right account.</p>}
+      {firstRun && <p className="hint">Euphoria found these agent folders on this computer. Import them and each one opens already signed in, as the right account.</p>}
       {found === null ? (
         <p className="dim">Scanning…</p>
       ) : found.length === 0 ? (
