@@ -77,7 +77,7 @@ impl Default for Settings {
             theme: "dark".into(),
             texture: "grain".into(),
             grain: 0.35,
-            shell: "powershell.exe".into(),
+            shell: if cfg!(windows) { "powershell.exe" } else { "" }.into(),
             restore_tabs: true,
             layout: "single".into(),
             font_size: 13.0,

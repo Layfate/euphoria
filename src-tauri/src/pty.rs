@@ -46,6 +46,19 @@ fn shell_args(shell: &str, cmd: &str) -> Vec<String> {
     if cmd.is_empty() { v(&["-l"]) } else { vec!["-l".into(), "-c".into(), format!("{cmd}; exec \"{shell}\" -l")] }
 }
 
+/// The shell from Settings, or the platform's: PowerShell on Windows, the login shell elsewhere.
+/// A Windows-only choice synced onto a Mac or Linux box falls back too.
+pub fn pick_shell(setting: &str) -> String {
+    let s = setting.trim();
+    if cfg!(windows) {
+        return if s.is_empty() { "powershell.exe".into() } else { s.into() };
+    }
+    if !s.is_empty() && !s.to_lowercase().ends_with(".exe") && Path::new(s).exists() {
+        return s.into();
+    }
+    std::env::var("SHELL").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() })
+}
+
 fn resume_flag(a: &Account) -> &'static str {
     match a.agent.as_str() {
         "claude" | "openrouter" => " --continue",
@@ -78,7 +91,7 @@ pub fn spawn_tab(opts: SpawnOpts, out: Channel<InvokeResponseBody>) -> Result<Pt
     if let (Some(a), false, true) = (&acc, cmd.is_empty(), opts.resume) {
         cmd += resume_flag(a);
     }
-    let shell = if st.settings.shell.trim().is_empty() { "powershell.exe".to_string() } else { st.settings.shell.clone() };
+    let shell = pick_shell(&st.settings.shell);
     let size = PtySize { rows: (opts.rows as u16).max(5), cols: (opts.cols as u16).max(20), pixel_width: 0, pixel_height: 0 };
     let pair = native_pty_system().openpty(size).map_err(|e| e.to_string())?;
 

@@ -1,5 +1,6 @@
 import type { TextureId, ThemeId } from '../../shared/types';
 import { api } from '../api';
+import { joinPath, OS } from '../platform';
 import { Field, PageHead, Toggle, Btn } from '../components/ui';
 import { THEMES } from '../themes';
 import { originOf, switchTheme } from '../themeSwitch';
@@ -59,10 +60,21 @@ export function SettingsView() {
         <div className="row2">
           <Field label="Shell" hint="The CLI runs inside this shell, so you're dropped back at a prompt when it exits.">
             <select className="input" value={s.shell} onChange={(e) => updateSettings({ shell: e.target.value })}>
-              <option value="powershell.exe">Windows PowerShell</option>
-              <option value="pwsh.exe">PowerShell 7 (pwsh)</option>
-              <option value="cmd.exe">Command Prompt</option>
-              <option value="C:\Program Files\Git\bin\bash.exe">Git Bash</option>
+              {OS === 'windows' ? (
+                <>
+                  <option value="powershell.exe">Windows PowerShell</option>
+                  <option value="pwsh.exe">PowerShell 7 (pwsh)</option>
+                  <option value="cmd.exe">Command Prompt</option>
+                  <option value="C:\Program Files\Git\bin\bash.exe">Git Bash</option>
+                </>
+              ) : (
+                <>
+                  <option value="">My login shell ($SHELL)</option>
+                  <option value="/bin/zsh">zsh</option>
+                  <option value="/bin/bash">bash</option>
+                  {OS === 'mac' ? <option value="/opt/homebrew/bin/fish">fish (Homebrew)</option> : <option value="/usr/bin/fish">fish</option>}
+                </>
+              )}
             </select>
           </Field>
           <Field label={`Font size · ${s.fontSize}px`}>
@@ -76,7 +88,7 @@ export function SettingsView() {
         <p className="hint">Everything lives on this PC in <code>{root}</code>. Nothing is uploaded anywhere.</p>
         <div className="row gap">
           <Btn kind="line" icon="folder" onClick={() => api.openPath(root)}>Open data folder</Btn>
-          <Btn kind="line" icon="history" onClick={() => api.openPath(`${root}\\backups`)}>Open backups</Btn>
+          <Btn kind="line" icon="history" onClick={() => api.openPath(joinPath(root, 'backups'))}>Open backups</Btn>
         </div>
       </section>
       <section className="set-section shortcuts">

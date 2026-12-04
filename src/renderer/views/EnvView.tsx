@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { EnvVar } from '../../shared/types';
 import { api } from '../api';
+import { OS, SECURE_STORE } from '../platform';
 import { Icon } from '../components/icons';
 import { AccMark } from '../components/logos';
 import { Btn, Confirm, Field, Modal, PageHead, Toggle } from '../components/ui';
@@ -243,7 +244,7 @@ function VarsTab({ vars, plainSecrets, secure, reload, onEdit }: { vars: EnvVar[
         )}
         <div className="env-foot">
           <Icon name="shield" size={13} />
-          {secure ? 'Secrets are encrypted with Windows DPAPI and stay masked until you reveal one.' : 'Secure storage is unavailable on this system, so everything is stored as plain text.'}
+          {secure ? `Secrets are encrypted with ${SECURE_STORE} and stay masked until you reveal one.` : 'Secure storage is unavailable on this system, so everything is stored as plain text.'}
         </div>
       </div>
 
@@ -385,7 +386,7 @@ function VarModal({ initial, secure, onClose, onSaved }: { initial: EnvVar | nul
           {!secure
             ? 'Secure storage is unavailable on this system.'
             : secret
-              ? 'Encrypted with Windows DPAPI, never written to .env, redacted from logs.'
+              ? `Encrypted with ${SECURE_STORE}, never written to .env, redacted from logs.`
               : scope === GLOBAL
                 ? 'Stored as plain text in hub/.env.'
                 : 'Stored as plain text in euphoria.json.'}
@@ -530,7 +531,7 @@ function SecurityTab({ secure }: { secure: boolean }) {
     { name: 'Mask values', hint: 'Plain values are hidden too until you reveal them. Secrets are always masked.', control: <Toggle on={s.envMask} onChange={(v) => updateSettings({ envMask: v })} /> },
     { name: 'Reveal individual values', hint: 'One value at a time, with the eye button.', control: <span className="env-static">Manual</span> },
     { name: 'Hide revealed values again', hint: 'A revealed value is masked again after 20 seconds.', control: <Toggle on={s.envAutoHide} onChange={(v) => updateSettings({ envAutoHide: v })} /> },
-    { name: 'Secure credential storage', hint: 'Secret values are encrypted with Windows DPAPI (your Windows sign-in) in secrets.bin, never in .env.', control: <span className={`badge ${secure ? 'b-ok' : 'b-warn'}`}>{secure ? 'On' : 'Unavailable'}</span> },
+    { name: 'Secure credential storage', hint: OS === 'windows' ? 'Secret values are encrypted with Windows DPAPI (your Windows sign-in) in secrets.bin, never in .env.' : `Secret values are encrypted in secrets.bin with a key kept in ${SECURE_STORE}, never in .env.`, control: <span className={`badge ${secure ? 'b-ok' : 'b-warn'}`}>{secure ? 'On' : 'Unavailable'}</span> },
     { name: 'Give secrets to plain shells', hint: 'Agent terminals always get Global secrets. Plain shell tabs only get them when this is on.', control: <Toggle on={s.envShellSecrets} onChange={(v) => updateSettings({ envShellSecrets: v })} /> },
     { name: 'Redact secrets from logs', hint: 'Secret values are shown as [secret NAME] in Workflow graphs.', control: <Toggle on={s.envRedact} onChange={(v) => updateSettings({ envRedact: v })} /> },
     { name: 'Account-specific variables', hint: 'Pick an account as the scope; it overrides a Global variable with the same name.', control: <span className="env-static">Supported</span> },

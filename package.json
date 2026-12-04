@@ -13,7 +13,7 @@
     "build:web": "vite build",
     "build": "tauri build --no-bundle",
     "start": "tauri build --no-bundle && node scripts/start.mjs",
-    "dist": "tauri build --bundles nsis",
+    "dist": "tauri build",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",

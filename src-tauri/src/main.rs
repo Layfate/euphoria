@@ -515,12 +515,20 @@ fn parse_hex(c: &str) -> Option<Color> {
 fn create_window(app: &AppHandle) -> tauri::Result<()> {
     let dark = store::read(|st| st.settings.theme == "dark");
     let shots = std::env::var_os("EUPHORIA_SHOTS").is_some();
-    let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Euphoria")
         .inner_size(1440.0, 900.0)
         .min_inner_size(980.0, 600.0)
-        .center()
-        .decorations(false)
+        .center();
+    // macOS keeps its own traffic lights over the page's 38px title bar; elsewhere the page draws them
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(14.0, 19.0));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    let win = builder
         .visible(false)
         .focused(!shots)
         // the page handles file drops itself (UI Library)
@@ -562,7 +570,47 @@ fn asset_response(path: &str) -> Response<Vec<u8>> {
     }
 }
 
+/// Apps started from the Dock or a launcher get a bare PATH (/usr/bin:/bin...), so `claude`
+/// in ~/.local/bin or Homebrew wouldn't be found. Take PATH from the user's login shell.
+#[cfg(unix)]
+fn adopt_login_path() {
+    use std::process::{Command, Stdio};
+    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+    let Ok(mut child) = Command::new(&shell)
+        .args(["-ilc", "printf '__EUPATH__%s__EUPATH__' \"$PATH\""])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => return,
+        }
+    }
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    }
+    let mut out = String::new();
+    if let Some(mut so) = child.stdout.take() {
+        use std::io::Read;
+        let _ = so.read_to_string(&mut out);
+    }
+    if let Some(path) = out.split("__EUPATH__").nth(1).filter(|p| !p.trim().is_empty()) {
+        std::env::set_var("PATH", path);
+    }
+}
+
 fn main() {
+    #[cfg(unix)]
+    adopt_login_path();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Account, AgentKind } from '../../shared/types';
 import { api, type Detected, type OrganizeItem } from '../api';
+import { SECURE_STORE, SEP } from '../platform';
 import { Icon } from '../components/icons';
 import { AgentLogo } from '../components/logos';
 import { AccDot, Btn, Confirm, Field, Modal, PageHead, Toggle } from '../components/ui';
@@ -238,11 +239,11 @@ function AddAccountModal({ onClose }: { onClose: () => void }) {
       </div>
       {def.usesDir && (
         <p className="hint small" style={{ marginTop: -4, marginBottom: 12 }}>
-          Folder: <code>{shortPath(root, home)}\accounts\{agent}\{(name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(new RegExp(`^${agent}-`), '') || 'name')}</code>
+          Folder: <code>{shortPath(root, home)}{SEP}accounts{SEP}{agent}{SEP}{(name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(new RegExp(`^${agent}-`), '') || 'name')}</code>
         </p>
       )}
       {def.usesKey && (
-        <Field label="API key" hint="Encrypted with Windows DPAPI. Never written in plain text.">
+        <Field label="API key" hint={`Encrypted with ${SECURE_STORE}. Never written in plain text.`}>
           <input className="input mono" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={agent === 'grok' ? 'xai-…' : 'sk-or-…'} />
         </Field>
       )}

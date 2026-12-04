@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Account, AccountStatus, ActivityEvent, AgentKind, Settings, SyncReport, TabState, WfSessionSummary } from '../shared/types';
 import { api, type AgentDef, type Boot } from './api';
+import { DEFAULT_SHELL, SEP } from './platform';
 
 export type View = 'terminals' | 'agents' | 'workflow' | 'skills' | 'plugins' | 'mcp' | 'env' | 'library' | 'settings';
 
@@ -48,7 +49,7 @@ let state: AppState = {
   secureStorage: true,
   importedOnce: true,
   accounts: [],
-  settings: { theme: 'dark', texture: 'grain', grain: 0.35, shell: 'powershell.exe', restoreTabs: true, layout: 'single', fontSize: 13, envMask: true, envAutoHide: true, envRedact: true, envShellSecrets: false },
+  settings: { theme: 'dark', texture: 'grain', grain: 0.35, shell: DEFAULT_SHELL, restoreTabs: true, layout: 'single', fontSize: 13, envMask: true, envAutoHide: true, envRedact: true, envShellSecrets: false },
   tabs: [],
   recentDirs: [],
   statuses: {},
@@ -243,6 +244,6 @@ export function fmtDur(ms: number) {
 export function shortPath(p: string, home: string) {
   if (!p) return '';
   const norm = (x: string) => x.replace(/\//g, '\\').toLowerCase();
-  if (home && norm(p).startsWith(norm(home))) return '~' + p.slice(home.length).replace(/\//g, '\\');
+  if (home && norm(p).startsWith(norm(home))) return '~' + p.slice(home.length).replace(/[\\/]/g, SEP);
   return p;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { HubMcp, HubSkill, LooseMcp, LooseSkill, PluginRow } from '../../shared/types';
 import { api } from '../api';
+import { joinPath } from '../platform';
 import { Icon } from '../components/icons';
 import { AccMark } from '../components/logos';
 import { AccDot, Btn, Confirm, Empty, Field, IconBtn, Modal, PageHead, Toggle } from '../components/ui';
@@ -96,7 +97,7 @@ export function SkillsView() {
 
   return (
     <div className="page">
-      <PageHead title="Skills" sub={<>One shared folder, linked into every account. <button className="link" onClick={() => api.openPath(`${hubDir}\\skills`)}>Open Hub folder</button></>}>
+      <PageHead title="Skills" sub={<>One shared folder, linked into every account. <button className="link" onClick={() => api.openPath(joinPath(hubDir, 'skills'))}>Open Hub folder</button></>}>
         {loose.length > 0 && (
           <Btn kind="line" icon="download" onClick={() => setCollecting(true)}>
             Collect {fresh.length || loose.length} from accounts

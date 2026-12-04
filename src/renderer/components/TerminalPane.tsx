@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import type { TabState } from '../../shared/types';
 import { api, on } from '../api';
+import { OS } from '../platform';
 import { THEMES } from '../themes';
 import { getState, pendingResume, sessionForTab, setState, useStore, fmtTokens, go } from '../store';
 import { Icon } from './icons';
@@ -47,7 +48,7 @@ function create(tabId: string): Entry {
     cursorStyle: 'bar',
     scrollback: 10000,
     theme: THEMES[st.settings.theme].term,
-    windowsPty: { backend: 'conpty' },
+    ...(OS === 'windows' ? { windowsPty: { backend: 'conpty' as const } } : {}),
   });
   const fit = new FitAddon();
   term.loadAddon(fit);

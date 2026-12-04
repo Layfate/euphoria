@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { OS } from './platform';
 import { api, on } from './api';
 import { Icon, type IconName } from './components/icons';
 import { applyTermSettings } from './components/TerminalPane';
@@ -114,7 +115,7 @@ export function App() {
             </button>
           )}
         </div>
-        <WindowControls />
+        {OS !== 'mac' && <WindowControls />}
       </header>
 
       <nav className="sidebar">
@@ -184,7 +185,7 @@ function ThemeSwitch() {
   );
 }
 
-/** Minimise / maximise / close, drawn by the page (the window has no native frame). */
+/** Minimise / maximise / close, drawn by the page on Windows and Linux (macOS keeps its traffic lights). */
 function WindowControls() {
   const [max, setMax] = useState(false);
   useEffect(() => {

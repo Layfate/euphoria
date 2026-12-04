@@ -1,4 +1,5 @@
-//! File-system helpers: junctions (directory links that need no admin rights), path compares.
+//! File-system helpers: directory links (junctions on Windows, which need no admin rights;
+//! symlinks elsewhere) and path compares.
 
 use std::fs;
 use std::io;
@@ -25,11 +26,13 @@ pub fn link_target(p: &Path) -> Option<PathBuf> {
     Some(if t.is_absolute() { t } else { p.parent().unwrap_or(Path::new("")).join(t) })
 }
 
-/// Absolute, lower-cased, without a trailing separator: for comparing Windows paths.
+/// Absolute, without a trailing separator, lower-cased where the file system ignores case
+/// (Windows, and macOS by default): for comparing paths.
 pub fn norm(p: &Path) -> String {
     let p = strip_verbatim(p.to_path_buf());
     let abs = std::path::absolute(&p).unwrap_or(p);
-    let t = abs.to_string_lossy().replace('/', "\\").to_lowercase();
+    let t = abs.to_string_lossy().replace('/', "\\");
+    let t = if cfg!(target_os = "linux") { t } else { t.to_lowercase() };
     t.trim_end_matches('\\').to_string()
 }
 
@@ -95,7 +98,9 @@ pub fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
 
 /// Sharing violation, access denied, lock violation: something else holds the file for now.
 pub fn is_busy(e: &io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33)) || e.kind() == io::ErrorKind::PermissionDenied
+    // Windows: access denied, sharing violation, lock violation. Unix: EBUSY, ETXTBSY.
+    let codes: &[i32] = if cfg!(windows) { &[5, 32, 33] } else { &[16, 26] };
+    e.raw_os_error().is_some_and(|c| codes.contains(&c)) || e.kind() == io::ErrorKind::PermissionDenied
 }
 
 #[cfg(all(test, windows))]
