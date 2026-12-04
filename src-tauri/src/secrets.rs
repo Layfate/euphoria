@@ -44,7 +44,6 @@ mod imp {
 /// Secret Service on Linux) and seals secrets.bin with ChaCha20-Poly1305.
 #[cfg(not(windows))]
 mod imp {
-    use base64::{engine::general_purpose::STANDARD, Engine};
     use chacha20poly1305::aead::{Aead, KeyInit};
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
     use std::sync::Mutex;
@@ -54,6 +53,7 @@ mod imp {
 
     #[cfg(not(test))]
     fn load_key() -> Option<[u8; 32]> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
         use keyring::{Entry, Error};
         let entry = Entry::new("Euphoria", "secrets-key").ok()?;
         match entry.get_password() {
