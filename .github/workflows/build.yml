@@ -57,8 +57,14 @@ jobs:
         if: matrix.name == 'linux'
         timeout-minutes: 10
         run: |
+          # the runner's Azure mirror sometimes stalls; use the main archive and give up on slow requests
+          sudo sed -i 's|http://azure.archive.ubuntu.com|https://archive.ubuntu.com|g' /etc/apt/sources.list $(ls /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null)
+          printf 'Acquire::Retries "3";
+Acquire::http::Timeout "30";
+Acquire::https::Timeout "30";
+' | sudo tee /etc/apt/apt.conf.d/99euphoria-net
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev rpm
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev rpm xvfb dbus-x11 imagemagick
 
       - run: npm ci
       - run: npm run typecheck
@@ -77,7 +83,6 @@ jobs:
         if: matrix.name == 'linux'
         timeout-minutes: 10
         run: |
-          sudo apt-get install -y xvfb dbus-x11 imagemagick
           mkdir -p "$RUNNER_TEMP/home" shots
           export EUPHORIA_USER_HOME="$RUNNER_TEMP/home"
           xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash -c '
