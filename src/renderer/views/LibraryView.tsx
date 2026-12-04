@@ -138,10 +138,18 @@ export function LibraryView({ visible }: { visible: boolean }) {
     e.preventDefault();
     setDragOver(false);
     if (!col) return;
-    const files = [...e.dataTransfer.files].map((f) => window.eu.pathForFile(f)).filter(Boolean);
+    const files = [...e.dataTransfer.files];
     if (files.length) {
-      const added = await api.addImages(col.id, files);
-      toast(added.length ? `Added ${added.length} image${added.length > 1 ? 's' : ''}` : 'Only image files can be dropped here', added.length ? 'ok' : 'error');
+      // the page gets the dropped files' bytes, not their paths: send each image as data
+      const images = files.filter((f) => f.type.startsWith('image/'));
+      let added = 0;
+      for (const f of images) {
+        try {
+          await api.addImageData(col.id, await readDataUrl(f), f.name.replace(/\.[^.]+$/, '') || 'Image');
+          added++;
+        } catch {}
+      }
+      toast(added ? `Added ${added} image${added > 1 ? 's' : ''}` : 'Only image files can be dropped here', added ? 'ok' : 'error');
       load();
       return;
     }
@@ -430,3 +438,11 @@ function CollectionModal({ col, onClose, onSave }: { col?: LibCollection; onClos
   );
 }
 
+function readDataUrl(f: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(f);
+  });
+}

@@ -1,0 +1,42 @@
+[package]
+name = "euphoria"
+description = "Euphoria: one home for all your AI agent accounts"
+version = "0.1.0"
+edition = "2021"
+authors = ["Euphoria"]
+repository = "https://github.com/Layfate/euphoria"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["devtools"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = { version = "2", features = ["serde"] }
+portable-pty = "0.9"
+notify = "8"
+regex = "1"
+percent-encoding = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+base64 = "0.22"
+fastrand = "2"
+dunce = "1"
+which = "8"
+
+[target.'cfg(windows)'.dependencies]
+junction = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

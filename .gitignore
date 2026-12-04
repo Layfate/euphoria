@@ -1,5 +1,7 @@
 node_modules/
 dist/
 *.log
-.test-dist/
 release/
+src-tauri/target/
+src-tauri/gen/
+shots/

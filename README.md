@@ -1,80 +1,199 @@
+<div align="center">
+
+<img src="docs/logo.png" alt="Euphoria logo" width="120" height="120" />
+
 # Euphoria
 
-One home for all your AI agent accounts (Claude, Codex, Grok, OpenRouter): real CLIs inside, a shared Hub of skills, MCP servers, plugins and Env & Secrets, a live zero-token workflow graph, and a UI reference library.
+**One home for all your AI agent accounts.**
 
-Windows only for now.
+Run Claude Code, Codex, Grok and OpenRouter side by side, share one set of skills, MCP servers, plugins and secrets between them, and watch every session as a live graph that costs zero tokens.
 
-## Download
+[![Release](https://img.shields.io/github/v/release/Layfate/euphoria?style=flat-square&color=6467f2&label=release)](https://github.com/Layfate/euphoria/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Layfate/euphoria/total?style=flat-square&color=10a37f)](https://github.com/Layfate/euphoria/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)](#-download)
+[![Tauri](https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app)
+[![Rust](https://img.shields.io/badge/Rust-back%20end-b7410e?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-React%2019-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-Get the installer, `Euphoria Setup <version>.exe`, from [Releases](https://github.com/Layfate/euphoria/releases). It isn't code-signed yet, so Windows SmartScreen may warn the first time: choose **More info → Run anyway**.
+[**Download**](https://github.com/Layfate/euphoria/releases/latest) ·
+[Features](#-features) ·
+[Screenshots](#-screenshots) ·
+[Build from source](#-build-from-source) ·
+[Report a bug](https://github.com/Layfate/euphoria/issues)
 
-## Run
+<br />
 
+<img src="docs/screenshots/workflow.png" alt="Euphoria's live workflow graph" width="100%" />
+
+</div>
+
+<br />
+
+## 📑 Table of contents
+
+- [Why Euphoria](#-why-euphoria)
+- [Features](#-features)
+- [Screenshots](#-screenshots)
+- [Download](#-download)
+- [Build from source](#-build-from-source)
+- [How it works](#-how-it-works)
+- [Where your data lives](#-where-your-data-lives)
+- [Project structure](#-project-structure)
+- [Testing](#-testing)
+- [Privacy](#-privacy)
+
+## 💡 Why Euphoria
+
+If you use more than one AI coding agent, or more than one account of the same agent, every one of them keeps its own folder, its own skills, its own MCP servers and its own copy of your API keys. Euphoria puts them in one window:
+
+- **One sign-in per account, no switching.** Each account runs with its own config folder, so a personal and a work Claude account can sit in tabs next to each other.
+- **Set things up once.** A skill, an MCP server, a plugin or an API key added to the Hub reaches every account.
+- **See what your agents are doing.** Every prompt, tool call, pass and failure, drawn live from the logs already on your disk.
+
+## ✨ Features
+
+| | |
+|---|---|
+| 🖥️ **Terminals** | The real Claude Code, Codex, Grok and OpenRouter CLIs (and plain shells) in tabs and split panes, on Windows ConPTY. Resume the last session with one click; tabs come back when you reopen the app. |
+| 🤖 **AI Agents** | Finds the agent folders already on your PC and imports them signed in. Shows who is signed in, tokens and sessions today, and can tidy loose `~/.claude-*` folders into one place, leaving a junction behind so other tools keep working. |
+| 🧩 **Skills** | One shared skills folder, linked into every account with directory junctions. Collect the skills scattered across accounts, turn any off per account, or write a new one. |
+| 🔌 **MCP servers** | Define a server once; Euphoria merges it into each Claude `.claude.json` and into a managed block of Codex's `config.toml`, never touching servers you added by hand. |
+| 📦 **Plugins** | See which Claude plugins each account has and share an installed plugin with the others. |
+| 🔐 **Env & Secrets** | One `.env` for every agent. Secrets are encrypted with Windows DPAPI, can be scoped to a single account, and are masked in the UI and redacted from the workflow view. |
+| 🕸️ **Workflow** | A live graph of every session built only from local log files: prompts, parallel tool calls, failures and replies. Watching costs **0 tokens**. |
+| 🎨 **UI Library** | Moodboards of images, links and notes. Any collection can become a skill that every agent reads before designing UI. |
+| 🌗 **Themes** | Dark, light and solarized, with film-grain, stochastic or dithered textures. |
+
+## 📸 Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/agents.png" alt="AI Agents" /><p align="center"><b>AI Agents</b>: every account, its sign-in and today's usage</p></td>
+    <td width="50%"><img src="docs/screenshots/skills.png" alt="Skills" /><p align="center"><b>Skills</b>: one folder, linked into every account</p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/mcp.png" alt="MCP servers" /><p align="center"><b>MCP</b>: define a server once, use it everywhere</p></td>
+    <td width="50%"><img src="docs/screenshots/env.png" alt="Env and Secrets" /><p align="center"><b>Env & Secrets</b>: DPAPI-encrypted, masked by default</p></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/library.png" alt="UI Library" /><p align="center"><b>UI Library</b>: moodboards that double as Claude skills</p></td>
+  </tr>
+</table>
+
+## ⬇️ Download
+
+1. Get **`Euphoria_<version>_x64-setup.exe`** from the [latest release](https://github.com/Layfate/euphoria/releases/latest).
+2. Run it. It installs for your user only, so no admin rights are needed.
+3. Install the agent CLIs you want to use (`claude`, `codex`, `grok`, …) and make sure they are on your `PATH`.
+
+> [!NOTE]
+> The installer isn't code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*. Choose **More info → Run anyway**.
+
+**Requirements:** Windows 10 or 11 (x64) with the Microsoft Edge WebView2 runtime, which Windows 11 already includes. The installer fetches it on older systems.
+
+## 🛠️ Build from source
+
+You need [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) (stable, MSVC toolchain) and the [Tauri prerequisites for Windows](https://tauri.app/start/prerequisites/).
+
+```powershell
+git clone https://github.com/Layfate/euphoria.git
+cd euphoria
+npm install
+
+npm run dev      # app with hot reload for the UI
+npm run build    # release app in src-tauri/target/release/
+npm run dist     # NSIS installer in src-tauri/target/release/bundle/nsis/
+npm start        # build, then start the release app
 ```
-npm install          # once (see "Electron download" below if it fails)
-npm start            # build + launch
-npm run dist         # Windows installer in release/ (Euphoria Setup <version>.exe)
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Starts Vite and the Tauri app together; UI changes reload instantly. |
+| `npm run typecheck` | Type-checks the React UI. |
+| `npm test` | Runs the Rust unit and sandbox tests. |
+| `npm run check` | `typecheck` plus `cargo clippy` with warnings as errors. |
+| `npm run shots` | Screenshots of every panel against a sandbox home (see [Testing](#-testing)). |
+
+## ⚙️ How it works
+
+Euphoria is a [Tauri 2](https://tauri.app) app: the window is a React + TypeScript page, and everything that touches your files, terminals and secrets is Rust.
+
+```mermaid
+flowchart LR
+  UI["React UI<br/>(TypeScript)"] -- "invoke · events" --> Core["Rust core<br/>(Tauri 2)"]
+  Core --> PTY["ConPTY terminals<br/>claude · codex · grok"]
+  Core --> Hub["Hub sync<br/>junctions · .claude.json · config.toml"]
+  Core --> Sec["Secrets<br/>Windows DPAPI"]
+  Logs["Local session logs<br/>*.jsonl"] -- "file watcher" --> Core
 ```
 
-Or double-click `Euphoria.cmd` (builds on first run, then starts with no console window).
+**Environment each terminal gets**, in order (later wins):
 
-Dev mode with hot reload for the UI: `npm run dev`.
+> process env → Hub `.env` → Global secrets → agent settings (config dir, API key, model) → account variables → account secrets
 
-### Electron download
+Plain shell tabs only get Global secrets if you turn on *Give secrets to plain shells*.
 
-npm 11 blocks install scripts, and on some networks (broken IPv6) Node's `fetch` can't download Electron's binary. Fetch it with curl over IPv4:
-
-```
-curl -4 -L -o electron.zip https://github.com/electron/electron/releases/download/v45.6.0/electron-v45.6.0-win32-x64.zip
-unzip electron.zip -d node_modules/electron/dist && printf electron.exe > node_modules/electron/path.txt
-```
-
-## Where things live
+## 📂 Where your data lives
 
 | Path | What |
 |---|---|
-| `~/.euphoria/euphoria.json` | accounts, settings, open tabs, names of secrets (never their values) |
-| `~/.euphoria/accounts/<agent>/<name>/` | each account's config folder (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`). New accounts start here; **AI Agents → Review & organize** moves older `~/.claude-*` / `~/.codex` folders in (a rename on the same drive) and leaves a junction at the old path so outside tools keep working. The default `~/.claude` stays put. |
-| `~/.euphoria/secrets.bin` | API keys and secret env values (Windows DPAPI via `safeStorage`) |
-| `~/.euphoria/hub/skills/` | shared skills (junctioned into every account) |
-| `~/.euphoria/hub/mcp.json` | shared MCP servers (Claude format) |
-| `~/.euphoria/hub/.env` | Global plain-text env (the Raw editor). Secrets and account-scoped vars are kept out of it |
-| `~/.euphoria/library/` | UI Library collections + copied images |
-| `~/.euphoria/backups/<time>/` | every file Euphoria changed or moved, before the change |
+| `~/.euphoria/euphoria.json` | Accounts, settings, open tabs, and the *names* of secrets (never their values) |
+| `~/.euphoria/secrets.bin` | API keys and secret values, encrypted with Windows DPAPI for your Windows user |
+| `~/.euphoria/accounts/<agent>/<name>/` | Each account's config folder (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) |
+| `~/.euphoria/hub/skills/` | Shared skills, junctioned into every account |
+| `~/.euphoria/hub/mcp.json` | Shared MCP servers (Claude format) |
+| `~/.euphoria/hub/.env` | Global plain-text variables (the Raw editor) |
+| `~/.euphoria/library/` | UI Library collections and their images |
+| `~/.euphoria/backups/<time>/` | A copy of every file Euphoria changed or moved, taken before the change |
 
-## Code map
+The default `~/.claude` folder always stays where it is, because plain `claude` outside Euphoria depends on it.
 
-- `src/main/accounts.ts`: agent kinds, account detection, per-account env (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, keys), `accounts/` layout and Organize (move + junction)
-- `src/main/env.ts`: Env & Secrets: plain vs secret storage, scopes, injection order, redaction, import/export
-- `src/main/pty.ts`: terminals (node-pty, ConPTY), CLI runs inside your shell
-- `src/main/hub.ts`: skills junctions, MCP merge (`.claude.json` + Codex `config.toml` managed block), plugin sharing
-- `src/main/toml.ts`: minimal TOML read/write for Codex MCP tables
-- `src/main/watcher.ts`: Workflow graphs from local Claude/Codex JSONL logs (0 tokens)
-- `src/main/library.ts`: UI Library + "use as Claude reference" skill writer
-- `src/renderer/`: React UI (themes in `themes.ts`, texture in `components/Texture.tsx`, official agent/shell logos in `components/logos.tsx`)
+## 🗂️ Project structure
 
-## Tests
-
-```
-npm test                                  # unit: TOML, .env, frontmatter, env line edits, secret detection
-```
-
-Sandbox probes (never touch real accounts; they refuse to run unless the home is inside a scratch folder):
-
-```
-npx esbuild test/integration.probe.ts --bundle --platform=node --format=cjs --outfile=.test-dist/i.cjs
-USERPROFILE=<empty scratch dir> node .test-dist/i.cjs        # junctions, MCP merge, plugins, backups
-
-```
-
-```
-npx esbuild test/organize.probe.ts --bundle --platform=node --format=cjs --outfile=.test-dist/o.cjs --external:electron --external:@lydell/node-pty
-EUPHORIA_USER_HOME=<empty scratch dir> node .test-dist/o.cjs  # accounts/ layout, move + junction, secrets, scopes, redaction
+```text
+euphoria/
+├── src/
+│   ├── renderer/          React UI: views, components, themes, the Tauri bridge (api.ts)
+│   └── shared/types.ts    Data shapes shared by the UI and the Rust core
+├── src-tauri/
+│   ├── src/
+│   │   ├── main.rs        Window, IPC dispatch, eu-asset:// image protocol
+│   │   ├── accounts.rs    Agent kinds, detection, per-account environment, Organize
+│   │   ├── hub.rs         Skill junctions, MCP merge, plugin sharing
+│   │   ├── env.rs         Env & Secrets: scopes, import/export, redaction
+│   │   ├── secrets.rs     Windows DPAPI
+│   │   ├── toml.rs        Just enough TOML for Codex's [mcp_servers.*]
+│   │   ├── watcher.rs     Workflow graphs from Claude and Codex JSONL logs
+│   │   ├── library.rs     UI Library and its Claude reference skills
+│   │   ├── pty.rs         ConPTY terminals
+│   │   └── store.rs       Paths, state file, backups, .env parsing
+│   └── tauri.conf.json
+├── scripts/               shots.mjs (panel screenshots), start.mjs
+└── docs/                  Logo and README screenshots
 ```
 
-### Env injection order
+## 🧪 Testing
 
-process env → Hub `.env` → Global secrets (agents always; plain shells only with *Give secrets to plain shells*) → agent settings (config dir, API key, model) → account plain vars → account secrets. Later wins.
+```powershell
+npm test
+```
 
-For screenshots of every panel against a sandbox: `EUPHORIA_USER_HOME=<dir> EUPHORIA_HOME=<dir>/.euphoria EUPHORIA_SHOTS=<out dir> electron .`
-(Don't override `USERPROFILE` for Electron itself; it won't start.)
+The Rust suite covers TOML round trips, `.env` editing, secret detection, log parsing for Claude and Codex, junctions, DPAPI, and one end-to-end sandbox run that imports fake accounts, collects and syncs skills and MCP servers, shares a plugin, moves accounts into `~/.euphoria/accounts`, and checks that secret values never reach a file in clear text. It runs entirely in a temporary folder and never touches your real accounts.
+
+To drive the real app against a throwaway home and capture every panel:
+
+```powershell
+npm run build -- --debug
+node scripts/shots.mjs --home C:\temp\euphoria-sandbox --out shots
+```
+
+`EUPHORIA_USER_HOME` and `EUPHORIA_HOME` point the app at any folder, so you can try it without touching your own setup.
+
+## 🔒 Privacy
+
+Everything stays on your PC under `~/.euphoria`. Euphoria makes no network requests of its own: the Workflow view reads log files that the agent CLIs already write, and secrets are only handed to the processes that need them.
+
+<div align="center">
+<br />
+<sub>Made for people who juggle more than one AI agent. Windows only, for now.</sub>
+</div>

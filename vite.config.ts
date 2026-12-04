@@ -5,6 +5,7 @@ export default defineConfig({
   root: 'src/renderer',
   base: './',
   plugins: [react()],
-  build: { outDir: '../../dist/renderer', emptyOutDir: true, chunkSizeWarningLimit: 1500 },
+  clearScreen: false,
+  build: { outDir: '../../dist', emptyOutDir: true, chunkSizeWarningLimit: 1500, target: 'es2022' },
   server: { port: 5199, strictPort: true },
 });

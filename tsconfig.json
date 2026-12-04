@@ -11,8 +11,8 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node"],
+    "types": [],
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src/renderer", "src/shared"]
 }

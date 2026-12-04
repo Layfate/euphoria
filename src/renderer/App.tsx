@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, on } from './api';
 import { Icon, type IconName } from './components/icons';
 import { applyTermSettings } from './components/TerminalPane';
@@ -46,6 +47,8 @@ export function App() {
   useEffect(() => {
     api.boot().then((b) => {
       applyBoot(b);
+      // show the window once the first frame with the real theme is painted
+      requestAnimationFrame(() => requestAnimationFrame(() => api.ready().catch(() => {})));
       refreshStatuses();
       api.wfSummaries().then((summaries) => setState({ summaries }));
       api.wfActivity().then((activity) => setState({ activity }));
@@ -93,24 +96,25 @@ export function App() {
     <>
     <Texture kind={texture} amount={grain} dark={dark} />
     <div className="app">
-      <header className="titlebar">
-        <div className="brand">
-          <img src={logo} alt="Euphoria" title="Euphoria" className="logo" />
+      <header className="titlebar" data-tauri-drag-region>
+        <div className="brand" data-tauri-drag-region>
+          <img src={logo} alt="Euphoria" title="Euphoria" className="logo" draggable={false} data-tauri-drag-region />
         </div>
-        <div className="title-center">
+        <div className="title-center" data-tauri-drag-region>
           {curAcc && view === 'terminals' && (
-            <span className="title-pill">
+            <span className="title-pill" data-tauri-drag-region>
               <AccMark agent={curAcc.agent} color={curAcc.color} size={13} /> {curAcc.name} · {curTab?.title}
             </span>
           )}
         </div>
-        <div className="title-right">
+        <div className="title-right" data-tauri-drag-region>
           {live > 0 && (
             <button className="title-live" onClick={() => go('workflow')} title="Sessions working right now">
               <span className="live-dot" /> {live} live
             </button>
           )}
         </div>
+        <WindowControls />
       </header>
 
       <nav className="sidebar">
@@ -177,5 +181,36 @@ function ThemeSwitch() {
         <Icon name={THEME_ICON[theme]} size={15} />
       </span>
     </button>
+  );
+}
+
+/** Minimise / maximise / close, drawn by the page (the window has no native frame). */
+function WindowControls() {
+  const [max, setMax] = useState(false);
+  useEffect(() => {
+    const w = getCurrentWindow();
+    const check = () => w.isMaximized().then(setMax).catch(() => {});
+    check();
+    let off: (() => void) | undefined;
+    w.onResized(check).then((f) => (off = f));
+    return () => off?.();
+  }, []);
+  const w = () => getCurrentWindow();
+  return (
+    <div className="winctl">
+      <button title="Minimize" aria-label="Minimize" onClick={() => w().minimize()}>
+        <svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg>
+      </button>
+      <button title={max ? 'Restore' : 'Maximize'} aria-label={max ? 'Restore' : 'Maximize'} onClick={() => w().toggleMaximize()}>
+        {max ? (
+          <svg viewBox="0 0 10 10"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" /></svg>
+        ) : (
+          <svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z" /></svg>
+        )}
+      </button>
+      <button className="close" title="Close" aria-label="Close" onClick={() => w().close()}>
+        <svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg>
+      </button>
+    </div>
   );
 }

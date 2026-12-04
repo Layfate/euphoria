@@ -62,10 +62,15 @@ a, .link { color: var(--accent); text-decoration: none; cursor: pointer; }
 
 .app { position: relative; z-index: 1; height: 100%; display: grid; grid-template-rows: 38px 1fr; grid-template-columns: 188px 1fr; }
 .titlebar {
-  grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 150px 0 12px;
-  -webkit-app-region: drag; border-bottom: 1px solid var(--line); background: var(--panel);
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 0 0 12px;
+  border-bottom: 1px solid var(--line); background: var(--panel); user-select: none;
 }
-.titlebar button { -webkit-app-region: no-drag; }
+.winctl { display: flex; align-self: stretch; margin-left: 4px; }
+.winctl button { width: 46px; display: grid; place-items: center; color: var(--dim); border-radius: 0; }
+.winctl button:hover { background: var(--hover); color: var(--text-strong); }
+.winctl button.close:hover { background: #c42b1c; color: #fff; }
+.winctl svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; }
+.winctl button.close svg { shape-rendering: geometricPrecision; }
 .brand { display: flex; align-items: center; gap: 8px; width: 164px; }
 .logo { width: 22px; height: 22px; object-fit: contain; }
 .brand-name { font-weight: 600; letter-spacing: -0.01em; font-size: 13.5px; color: var(--text-strong); }

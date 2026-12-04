@@ -1,20 +1,18 @@
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type {
   Account, AccountStatus, ActivityEvent, AgentKind, EuphoriaState, HubMcp, HubSkill, LibCollection, LibItem, Library,
   EnvVar, EnvVarInput, LooseMcp, LooseSkill, PluginRow, Settings, SyncReport, TabState, WfSession, WfSessionSummary,
 } from '../shared/types';
 
-declare global {
-  interface Window {
-    eu: {
-      invoke: (channel: string, ...args: unknown[]) => Promise<any>;
-      send: (channel: string, ...args: unknown[]) => void;
-      on: (channel: string, cb: (...args: any[]) => void) => () => void;
-      pathForFile: (f: File) => string;
-    };
-  }
-}
+/* Events raised on this side (terminal output arrives on a per-terminal channel). */
+const local = new Map<string, Set<(...a: any[]) => void>>();
+const fire = (ch: string, ...args: unknown[]) => local.get(ch)?.forEach((f) => f(...args));
 
-const i = <T,>(ch: string, ...a: unknown[]) => window.eu.invoke(ch, ...a) as Promise<T>;
+const asError = (e: unknown) => (e instanceof Error ? e : new Error(typeof e === 'string' ? e : (e as any)?.message ?? String(e)));
+const call = <T,>(cmd: string, args: Record<string, unknown>) => invoke<T>(cmd, args).catch((e) => Promise.reject(asError(e)));
+/** One request to the Rust back end; `undefined` arguments travel as null. */
+const i = <T,>(ch: string, ...a: unknown[]) => call<T>('ipc', { channel: ch, args: a.map((x) => (x === undefined ? null : x)) });
 
 export interface Detected { agent: AgentKind; configDir: string; isDefault: boolean; suggestedName: string; email?: string }
 export interface AgentDef { label: string; command: string; color: string; usesDir: boolean; usesKey: boolean }
@@ -26,6 +24,7 @@ export interface PtyInfo { tabId: string; accountId: string | null; cwd: string;
 
 export const api = {
   boot: () => i<Boot>('state:get'),
+  ready: () => i('app:ready'),
   setSettings: (p: Partial<Settings>) => i<Settings>('settings:set', p),
   titlebar: (color: string, symbolColor: string) => i('window:titlebar', { color, symbolColor }),
 
@@ -44,9 +43,16 @@ export const api = {
   saveTabs: (tabs: TabState[], active?: string) => i('tabs:save', tabs, active),
   addRecent: (dir: string) => i<string[]>('recent:add', dir),
 
-  spawn: (o: { tabId: string; accountId: string | null; cwd: string; cols: number; rows: number; resume?: boolean }) => i<PtyInfo>('pty:spawn', o),
-  write: (id: string, d: string) => window.eu.send('pty:write', id, d),
-  resize: (id: string, c: number, r: number) => window.eu.send('pty:resize', id, c, r),
+  spawn: (o: { tabId: string; accountId: string | null; cwd: string; cols: number; rows: number; resume?: boolean }) => {
+    const ch = new Channel<ArrayBuffer | { exit: number }>();
+    ch.onmessage = (m) => {
+      if (m instanceof ArrayBuffer) fire('pty:data', o.tabId, new Uint8Array(m));
+      else if (m && typeof m === 'object' && 'exit' in m) fire('pty:exit', o.tabId, m.exit);
+    };
+    return call<PtyInfo>('pty_spawn', { opts: o, onData: ch });
+  },
+  write: (id: string, d: string) => void invoke('pty_write', { id, data: d }).catch(() => {}),
+  resize: (id: string, c: number, r: number) => void invoke('pty_resize', { id, cols: c, rows: r }).catch(() => {}),
   kill: (id: string) => i('pty:kill', id),
 
   pickDir: (start?: string) => i<string | null>('dialog:pickDir', start),
@@ -98,5 +104,20 @@ export const api = {
   refPaths: (id: string) => i<string[]>('lib:refPaths', id),
 };
 
-export const on = (ch: string, cb: (...a: any[]) => void) => window.eu.on(ch, cb);
-export const assetUrl = (file: string) => `eu-asset://lib/${encodeURIComponent(file)}`;
+/** Listen for a back-end or terminal event; returns the unsubscribe function. */
+export function on(ch: string, cb: (...a: any[]) => void): () => void {
+  if (ch.startsWith('pty:')) {
+    if (!local.has(ch)) local.set(ch, new Set());
+    local.get(ch)!.add(cb);
+    return () => local.get(ch)?.delete(cb);
+  }
+  let off: (() => void) | null = null;
+  let gone = false;
+  listen<unknown[]>(ch, (e) => cb(...(Array.isArray(e.payload) ? e.payload : [e.payload]))).then((f) => (gone ? f() : (off = f)));
+  return () => {
+    gone = true;
+    off?.();
+  };
+}
+
+export const assetUrl = (file: string) => convertFileSrc(file, 'eu-asset');

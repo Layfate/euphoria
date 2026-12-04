@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Euphoria",
+  "mainBinaryName": "Euphoria",
+  "version": "../package.json",
+  "identifier": "app.euphoria.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://localhost:5199",
+    "beforeBuildCommand": "npm run build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "img-src": "'self' data: blob: https: eu-asset: http://eu-asset.localhost",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:",
+        "script-src": "'self'"
+      },
+      "devCsp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Euphoria",
+    "copyright": "Euphoria",
+    "category": "DeveloperTool",
+    "shortDescription": "One home for all your AI agent accounts",
+    "longDescription": "Euphoria runs your Claude, Codex, Grok and OpenRouter accounts side by side, shares skills, MCP servers, plugins and secrets between them, and draws a live workflow graph from local logs.",
+    "homepage": "https://github.com/Layfate/euphoria",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}
