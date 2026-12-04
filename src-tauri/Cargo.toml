@@ -1,9 +1,10 @@
 [package]
 name = "euphoria"
-description = "Euphoria: one home for all your AI agent accounts"
+description = "Euphoria: a unified desktop workspace for AI coding agents"
+license = "MIT"
 version = "0.1.0"
 edition = "2021"
-authors = ["Euphoria"]
+authors = ["Layfate"]
 repository = "https://github.com/Layfate/euphoria"
 
 [build-dependencies]
