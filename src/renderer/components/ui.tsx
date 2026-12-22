@@ -104,22 +104,29 @@ export function Dust({ count = 40 }: { count?: number }) {
     const dpr = window.devicePixelRatio || 1;
     const pts = Array.from({ length: count }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.4 + 0.4, v: Math.random() * 0.00025 + 0.00005, a: Math.random() * 0.5 + 0.15 }));
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let w = 0, h = 0, seen = false;
     const draw = () => {
-      const w = c.clientWidth, h = c.clientHeight;
-      if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+      raf = 0;
+      if (!seen || !w || !h) return;
+      const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+      if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const col = getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#fff';
-      ctx.fillStyle = col;
+      ctx.fillStyle = document.documentElement.style.getPropertyValue('--text') || '#fff';
       for (const p of pts) {
         if (!reduced) { p.y -= p.v; p.x += Math.sin((p.y + p.r) * 12) * 0.00008; if (p.y < -0.02) p.y = 1.02; }
         ctx.globalAlpha = p.a * 0.5;
         ctx.beginPath(); ctx.arc(p.x * w, p.y * h, p.r, 0, Math.PI * 2); ctx.fill();
       }
-      raf = requestAnimationFrame(draw);
+      if (!reduced) raf = requestAnimationFrame(draw);
     };
-    draw();
-    return () => cancelAnimationFrame(raf);
+    const kick = () => { if (!raf) raf = requestAnimationFrame(draw); };
+    // panels stay mounted while hidden, so only animate what is on screen
+    const io = new IntersectionObserver(([e]) => { seen = e.isIntersecting; kick(); });
+    const ro = new ResizeObserver(() => { w = c.clientWidth; h = c.clientHeight; kick(); });
+    io.observe(c);
+    ro.observe(c);
+    return () => { io.disconnect(); ro.disconnect(); cancelAnimationFrame(raf); };
   }, [count]);
   return <canvas ref={ref} className="dust" />;
 }

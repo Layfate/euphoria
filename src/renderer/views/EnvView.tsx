@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { EnvVar } from '../../shared/types';
 import { api } from '../api';
 import { OS, SECURE_STORE } from '../platform';
@@ -87,7 +87,8 @@ function VarsTab({ vars, plainSecrets, secure, reload, onEdit }: { vars: EnvVar[
   const accounts = useStore((s) => s.accounts);
   const mask = useStore((s) => s.settings.envMask);
   const autoHide = useStore((s) => s.settings.envAutoHide);
-  const [q, setQ] = useState('');
+  const [query, setQ] = useState('');
+  const q = useDeferredValue(query);
   const [scope, setScope] = useState('all');
   const [shown, setShown] = useState<Record<string, string>>({});
   const [menu, setMenu] = useState<string | null>(null);
@@ -167,7 +168,7 @@ function VarsTab({ vars, plainSecrets, secure, reload, onEdit }: { vars: EnvVar[
         <div className="env-toolbar">
           <div className="search">
             <Icon name="search" size={13} />
-            <input placeholder="Search variables" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input placeholder="Search variables" value={query} onChange={(e) => setQ(e.target.value)} />
           </div>
           <select className="input slim" value={scope} onChange={(e) => setScope(e.target.value)}>
             <option value="all">All scopes</option>

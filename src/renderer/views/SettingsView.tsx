@@ -51,7 +51,7 @@ export function SettingsView() {
             </button>
           ))}
         </div>
-        <Field label={`Amount · ${Math.round(s.grain * 100)}%`} hint="Texture sits under the UI and is lighter over terminals, so text stays readable.">
+        <Field label={`Amount · ${Math.round(s.grain * 100)}%`} hint="Texture sits under the UI and stays out of terminals, so text stays readable.">
           <input type="range" min={0} max={1} step={0.05} value={s.grain} onChange={(e) => updateSettings({ grain: Number(e.target.value) })} disabled={s.texture === 'none'} />
         </Field>
       </section>

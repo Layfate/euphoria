@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import type { TextureId } from '../../shared/types';
 
 /** Runtime-generated texture tiles: grain sits UNDER the UI (panels are translucent over it). */
@@ -47,7 +47,8 @@ function makeTile(kind: TextureId, dark: boolean): string | null {
   return c.toDataURL('image/png');
 }
 
-export function Texture({ kind, amount, dark }: { kind: TextureId; amount: number; dark: boolean }) {
+/** `still` freezes the grain: moving it redraws the whole window ~12 times a second, which terminals need for typing. */
+export const Texture = memo(function Texture({ kind, amount, dark, still }: { kind: TextureId; amount: number; dark: boolean; still: boolean }) {
   const url = useMemo(() => makeTile(kind, dark), [kind, dark]);
   // kept subtle: at 100% it is still a texture, not noise over the UI
   const opacity = kind === 'dither' ? 0.02 + amount * 0.06 : (dark ? 0.025 : 0.02) + amount * (dark ? 0.09 : 0.07);
@@ -56,10 +57,10 @@ export function Texture({ kind, amount, dark }: { kind: TextureId; amount: numbe
       <div className="volumetric" />
       {url && (
         <div
-          className={`grain grain-${kind}`}
+          className={`grain grain-${kind}${still ? ' still' : ''}`}
           style={{ backgroundImage: `url(${url})`, opacity, backgroundSize: kind === 'dither' ? '8px 8px' : '220px 220px' }}
         />
       )}
     </div>
   );
-}
+});

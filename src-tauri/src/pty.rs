@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 #[derive(Serialize, Clone, Debug)]
@@ -26,13 +27,17 @@ pub struct PtyInfo {
 struct Proc {
     gen: u64,
     info: PtyInfo,
-    writer: Mutex<Box<dyn Write + Send>>,
+    /// Keystrokes, in order, to the thread that owns the pty's input.
+    input: mpsc::Sender<Vec<u8>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
 }
 
 static PROCS: LazyLock<Mutex<HashMap<String, Arc<Proc>>>> = LazyLock::new(Default::default);
 static GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Output closer together than this goes to the page as one message.
+const BURST: Duration = Duration::from_millis(4);
 
 fn shell_args(shell: &str, cmd: &str) -> Vec<String> {
     let base = Path::new(shell).file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -105,15 +110,26 @@ pub fn spawn_tab(opts: SpawnOpts, out: Channel<InvokeResponseBody>) -> Result<Pt
     let mut child = pair.slave.spawn_command(c).map_err(|e| format!("Could not start {shell}: {e}"))?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    // Writes block while the program isn't reading, so they get their own thread: `pty_write` runs
+    // on the main thread, and a big paste there would freeze the window.
+    let (input, input_rx) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        while let Ok(data) = input_rx.recv() {
+            if writer.write_all(&data).and_then(|_| writer.flush()).is_err() {
+                break;
+            }
+        }
+    });
 
     let gen = GEN.fetch_add(1, Ordering::Relaxed);
     let info = PtyInfo { tab_id: opts.tab_id.clone(), account_id: opts.account_id.clone(), cwd, started_at: now_ms(), pid: child.process_id().unwrap_or(0) };
-    let proc = Arc::new(Proc { gen, info: info.clone(), writer: Mutex::new(writer), master: Mutex::new(pair.master), killer: Mutex::new(child.clone_killer()) });
+    let proc = Arc::new(Proc { gen, info: info.clone(), input, master: Mutex::new(pair.master), killer: Mutex::new(child.clone_killer()) });
     PROCS.lock().unwrap().insert(opts.tab_id.clone(), proc);
 
-    // Reader → chunks; a second thread coalesces whatever has piled up into one message,
-    // so heavy output isn't one IPC call per read.
+    // Reader → chunks; a second thread coalesces whatever has piled up into one message, so heavy
+    // output isn't one IPC call per read. The first chunk after a pause goes out at once: that is
+    // the echo of a keystroke, and holding it back is felt as typing lag.
     let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
@@ -130,8 +146,11 @@ pub fn spawn_tab(opts: SpawnOpts, out: Channel<InvokeResponseBody>) -> Result<Pt
     });
     let (exit_tx, exit_rx) = mpsc::channel::<Option<i64>>();
     std::thread::spawn(move || {
+        let mut last: Option<Instant> = None;
         while let Ok(mut data) = chunk_rx.recv() {
-            std::thread::sleep(std::time::Duration::from_millis(4));
+            if let Some(wait) = last.and_then(|t| BURST.checked_sub(t.elapsed())) {
+                std::thread::sleep(wait);
+            }
             while data.len() < 1 << 20 {
                 match chunk_rx.try_recv() {
                     Ok(more) => data.extend_from_slice(&more),
@@ -141,6 +160,7 @@ pub fn spawn_tab(opts: SpawnOpts, out: Channel<InvokeResponseBody>) -> Result<Pt
             if out.send(InvokeResponseBody::Raw(data)).is_err() {
                 break;
             }
+            last = Some(Instant::now());
         }
         // None: the tab was closed or restarted on purpose, so no exit notice
         if let Ok(Some(code)) = exit_rx.recv() {
@@ -165,9 +185,7 @@ pub fn spawn_tab(opts: SpawnOpts, out: Channel<InvokeResponseBody>) -> Result<Pt
 pub fn write_tab(tab_id: &str, data: &str) {
     let p = PROCS.lock().unwrap().get(tab_id).cloned();
     if let Some(p) = p {
-        let mut w = p.writer.lock().unwrap();
-        let _ = w.write_all(data.as_bytes());
-        let _ = w.flush();
+        let _ = p.input.send(data.as_bytes().to_vec());
     }
 }
 

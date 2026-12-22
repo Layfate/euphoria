@@ -330,6 +330,8 @@ pub fn build_env(a: Option<&Account>) -> EnvBlock {
         }
         env.set(&k, v);
     }
+    // foreground;background: CLIs that adapt to the terminal read this to pick dark or light output
+    env.set("COLORFGBG", if store::read(|st| st.settings.theme == "dark") { "15;0" } else { "0;15" });
     for (k, v) in read_hub_env() {
         env.set(&k, v);
     }

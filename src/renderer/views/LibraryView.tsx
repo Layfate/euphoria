@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { LibCollection, LibItem, Library } from '../../shared/types';
 import { api, assetUrl } from '../api';
 import { Icon } from '../components/icons';
@@ -17,7 +17,8 @@ const domain = (u?: string) => {
 export function LibraryView({ visible }: { visible: boolean }) {
   const [lib, setLib] = useState<Library | null>(null);
   const [colId, setColId] = useState<string | null>(null);
-  const [q, setQ] = useState('');
+  const [query, setQ] = useState('');
+  const q = useDeferredValue(query);
   const [tag, setTag] = useState<string | null>(null);
   const [adding, setAdding] = useState<'link' | 'note' | null>(null);
   const [editing, setEditing] = useState<LibItem | null>(null);
@@ -266,7 +267,7 @@ export function LibraryView({ visible }: { visible: boolean }) {
             <div className="toolbar">
               <div className="search">
                 <Icon name="search" size={13} />
-                <input placeholder="Search this collection" value={q} onChange={(e) => setQ(e.target.value)} />
+                <input placeholder="Search this collection" value={query} onChange={(e) => setQ(e.target.value)} />
               </div>
               <div className="chips">
                 {tags.map((t) => (

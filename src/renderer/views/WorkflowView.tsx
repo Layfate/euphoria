@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { WfNode, WfSession, WfTurn } from '../../shared/types';
 import { api } from '../api';
 import { Icon } from '../components/icons';
 import { AccMark } from '../components/logos';
 import { Empty } from '../components/ui';
 import { markListScroll, WorkflowGraph } from '../components/WorkflowGraph';
-import { fmtAgo, fmtDur, fmtTokens, setState, shortPath, useStore } from '../store';
+import { fmtAgo, fmtDur, fmtTokens, isLive, setState, shortPath, useStore, useStoreWhile } from '../store';
 
 function turnStats(t: WfTurn) {
   let ok = 0, fail = 0, run = 0;
@@ -18,25 +18,34 @@ function turnStats(t: WfTurn) {
   return { ok, fail, run };
 }
 
-export function WorkflowView({ visible }: { visible: boolean }) {
-  const summaries = useStore((s) => s.summaries);
+/** Keep the previous object for every turn that didn't change, so only the live graph is redrawn. */
+function keepTurns(prev: WfSession | null, next: WfSession | null) {
+  if (!prev || !next || prev.key !== next.key) return next;
+  const old = new Map(prev.turns.map((t) => [t.id, t]));
+  return { ...next, turns: next.turns.map((t) => { const o = old.get(t.id); return o && o.done && t.done && JSON.stringify(o) === JSON.stringify(t) ? o : t; }) };
+}
+
+export const WorkflowView = memo(function WorkflowView({ visible }: { visible: boolean }) {
+  const summaries = useStoreWhile(visible, (s) => s.summaries);
   const accounts = useStore((s) => s.accounts);
-  const activity = useStore((s) => s.activity);
+  const activity = useStoreWhile(visible, (s) => s.activity);
   const focus = useStore((s) => s.focusSession);
-  const changed = useStore((s) => s.changedSessions);
-  const wfVersion = useStore((s) => s.wfVersion);
+  const changed = useStoreWhile(visible, (s) => s.changedSessions);
+  const wfVersion = useStoreWhile(visible, (s) => s.wfVersion);
   const home = useStore((s) => s.home);
   const [filter, setFilter] = useState<string>('all');
-  const [q, setQ] = useState('');
+  const [query, setQ] = useState('');
+  const q = useDeferredValue(query);
   const [session, setSession] = useState<WfSession | null>(null);
   const [sel, setSel] = useState<WfNode | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [, tick] = useState(0);
 
   useEffect(() => {
+    if (!visible) return;
     const t = setInterval(() => tick((x) => x + 1), 5000);
     return () => clearInterval(t);
-  }, []);
+  }, [visible]);
 
   const list = useMemo(
     () =>
@@ -48,13 +57,18 @@ export function WorkflowView({ visible }: { visible: boolean }) {
 
   const key = focus && summaries.some((s) => s.key === focus) ? focus : list[0]?.key;
 
+  const wanted = useRef(key);
+  wanted.current = key;
+  const loadSession = (k: string) => {
+    api.wfSession(k).then((s) => wanted.current === k && setSession((prev) => keepTurns(prev, s)));
+  };
+
   useEffect(() => {
-    if (!key || !visible) return;
-    api.wfSession(key).then(setSession);
+    if (key && visible) loadSession(key);
   }, [key, visible]);
 
   useEffect(() => {
-    if (key && visible && changed.includes(key)) api.wfSession(key).then(setSession);
+    if (key && visible && changed.includes(key)) loadSession(key);
   }, [wfVersion, key, visible, changed]);
 
   useEffect(() => {
@@ -79,7 +93,7 @@ export function WorkflowView({ visible }: { visible: boolean }) {
         <div className="wf-list-head">
           <div className="search">
             <Icon name="search" size={13} />
-            <input placeholder="Search sessions" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input placeholder="Search sessions" value={query} onChange={(e) => setQ(e.target.value)} />
           </div>
           <select className="input slim" value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="all">All accounts</option>
@@ -93,7 +107,7 @@ export function WorkflowView({ visible }: { visible: boolean }) {
         <div className="wf-sessions">
           {list.map((s) => {
             const a = acc(s.accountId);
-            const live = s.running > 0 || (!s.turnDone && Date.now() - s.updated < 60_000);
+            const live = isLive(s);
             return (
               <button key={s.key} className={`wf-item${s.key === key ? ' on' : ''}`} onClick={() => { setState({ focusSession: s.key }); setSel(null); }}>
                 <div className="wf-item-top">
@@ -218,4 +232,4 @@ export function WorkflowView({ visible }: { visible: boolean }) {
       </aside>
     </div>
   );
-}
+});
