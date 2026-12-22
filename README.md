@@ -13,7 +13,7 @@
 
 Run multiple agent accounts side by side, share one set of skills, MCP servers, plugins and secrets across all of them, and follow every session as a live workflow graph built from local logs.
 
-<a href="https://github.com/Layfate/euphoria/releases/latest"><img src="docs/badges/release.svg" alt="Release v0.1.0" /></a>
+<a href="https://github.com/Layfate/euphoria/releases/latest"><img src="docs/badges/release.svg" alt="Release v0.2.0" /></a>
 <a href="#-download"><img src="docs/badges/platform.svg" alt="Platform: Windows, macOS, Linux" /></a>
 <a href="https://tauri.app"><img src="docs/badges/tauri.svg" alt="Tauri 2" /></a>
 <a href="https://www.rust-lang.org"><img src="docs/badges/rust.svg" alt="Rust core" /></a>
