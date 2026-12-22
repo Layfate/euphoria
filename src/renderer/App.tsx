@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { OS } from './platform';
 import { api, on } from './api';
 import { Icon, type IconName } from './components/icons';
-import { applyTermSettings } from './components/TerminalPane';
+import { applyTermSettings, loadTermFont } from './components/TerminalPane';
 import { Texture } from './components/Texture';
 import { AccMark } from './components/logos';
 import { Toasts } from './components/ui';
@@ -11,7 +11,7 @@ import logo from './assets/logo.png';
 import { applyTheme, THEMES } from './themes';
 import { nextTheme, originOf, switchTheme } from './themeSwitch';
 import type { ThemeId } from '../shared/types';
-import { applyBoot, go, refreshStatuses, reportToast, setState, updateSettings, useStore, type View } from './store';
+import { applyBoot, go, isLive, refreshStatuses, reportToast, setState, updateSettings, useStore, type View } from './store';
 import { AgentsView, ImportModal } from './views/AgentsView';
 import { EnvView } from './views/EnvView';
 import { McpView, PluginsView, SkillsView } from './views/HubViews';
@@ -41,12 +41,14 @@ export function App() {
   const fontSize = useStore((s) => s.settings.fontSize);
   const importedOnce = useStore((s) => s.importedOnce);
   const accounts = useStore((s) => s.accounts);
-  const summaries = useStore((s) => s.summaries);
+  // a number, so the log updates that arrive several times a second don't re-render the whole app
+  const live = useStore((s) => s.summaries.filter(isLive).length);
   const tabs = useStore((s) => s.tabs);
   const activeTab = useStore((s) => s.activeTab);
 
   useEffect(() => {
-    api.boot().then((b) => {
+    // the terminal measures its font once, so have it ready before the first one opens
+    Promise.all([api.boot(), loadTermFont()]).then(([b]) => {
       applyBoot(b);
       // show the window once the first frame with the real theme is painted
       requestAnimationFrame(() => requestAnimationFrame(() => api.ready().catch(() => {})));
@@ -81,13 +83,12 @@ export function App() {
 
   useEffect(() => {
     const t = applyTheme(theme);
-    api.titlebar(t.titlebar, t.dark ? '#c9c9c9' : '#333333').catch(() => {});
+    api.titlebar(t.titlebar, t.vars['--text']).catch(() => {});
     applyTermSettings();
   }, [theme, fontSize]);
 
   if (!ready) return <div className="boot"><img src={logo} alt="" /></div>;
 
-  const live = summaries.filter((s) => s.running > 0 || (!s.turnDone && Date.now() - s.updated < 60_000)).length;
   const curTab = tabs.find((t) => t.id === activeTab);
   const curAcc = accounts.find((a) => a.id === curTab?.accountId);
   const dark = THEMES[theme].dark;
@@ -95,7 +96,7 @@ export function App() {
   let lastGroup: string | undefined;
   return (
     <>
-    <Texture kind={texture} amount={grain} dark={dark} />
+    <Texture kind={texture} amount={grain} dark={dark} still={view === 'terminals'} />
     <div className="app">
       <header className="titlebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>

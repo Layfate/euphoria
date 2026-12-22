@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import type { HubMcp, HubSkill, LooseMcp, LooseSkill, PluginRow } from '../../shared/types';
 import { api } from '../api';
 import { joinPath } from '../platform';
@@ -46,7 +46,8 @@ function AccountChips({ status, onToggle }: { status: Record<string, string>; on
 export function SkillsView() {
   const [hub, setHub] = useState<HubSkill[]>([]);
   const [loose, setLoose] = useState<LooseSkill[]>([]);
-  const [q, setQ] = useState('');
+  const [query, setQ] = useState('');
+  const q = useDeferredValue(query);
   const [cat, setCat] = useState<string>('all');
   const [collecting, setCollecting] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -114,7 +115,7 @@ export function SkillsView() {
       <div className="toolbar">
         <div className="search">
           <Icon name="search" size={13} />
-          <input placeholder="Search skills" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input placeholder="Search skills" value={query} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="chips">
           <button className={`chip${cat === 'all' ? ' on' : ''}`} onClick={() => setCat('all')}>
@@ -280,7 +281,8 @@ export function PluginsView() {
   const allAccounts = useStore((s) => s.accounts);
   const accounts = useMemo(() => allAccounts.filter((a) => a.agent === 'claude' || a.agent === 'openrouter'), [allAccounts]);
   const [rows, setRows] = useState<PluginRow[]>([]);
-  const [q, setQ] = useState('');
+  const [query, setQ] = useState('');
+  const q = useDeferredValue(query);
   const load = useCallback(async () => setRows(await api.plugins()), []);
   useEffect(() => {
     load();
@@ -295,7 +297,7 @@ export function PluginsView() {
       <div className="toolbar">
         <div className="search">
           <Icon name="search" size={13} />
-          <input placeholder="Search plugins" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input placeholder="Search plugins" value={query} onChange={(e) => setQ(e.target.value)} />
         </div>
       </div>
       {rows.length === 0 ? (

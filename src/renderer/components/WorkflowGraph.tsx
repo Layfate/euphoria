@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Icon } from './icons';
 import type { WfNode, WfTurn } from '../../shared/types';
 import { fmtDur } from '../store';
@@ -68,7 +68,7 @@ function StatusMark({ n, x, y }: { n: WfNode; x: number; y: number }) {
   );
 }
 
-export function WorkflowGraph({ turn, selected, onSelect, live }: { turn: WfTurn; selected?: string; onSelect: (n: WfNode) => void; live: boolean }) {
+export const WorkflowGraph = memo(function WorkflowGraph({ turn, selected, onSelect, live }: { turn: WfTurn; selected?: string; onSelect: (n: WfNode) => void; live: boolean }) {
   const { cols, pos, width, height } = useMemo(() => layoutTurn(turn), [turn]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -237,4 +237,4 @@ export function WorkflowGraph({ turn, selected, onSelect, live }: { turn: WfTurn
       )}
     </div>
   );
-}
+});

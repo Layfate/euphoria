@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { LayoutId } from '../../shared/types';
 import { api } from '../api';
 import { Icon } from '../components/icons';
@@ -14,7 +14,7 @@ function visibleTabs(ids: string[], active: string | undefined, layout: LayoutId
   return ids.slice(page * n, page * n + n);
 }
 
-export function TerminalsView({ visible }: { visible: boolean }) {
+export const TerminalsView = memo(function TerminalsView({ visible }: { visible: boolean }) {
   const tabs = useStore((s) => s.tabs);
   const active = useStore((s) => s.activeTab);
   const layout = useStore((s) => s.settings.layout);
@@ -149,7 +149,7 @@ export function TerminalsView({ visible }: { visible: boolean }) {
       {newTabOpen && <NewTabDialog />}
     </div>
   );
-}
+});
 
 function NewTabDialog() {
   const accounts = useStore((s) => s.accounts);

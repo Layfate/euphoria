@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import type { Account, AccountStatus, ActivityEvent, AgentKind, Settings, SyncReport, TabState, WfSessionSummary } from '../shared/types';
 import { api, type AgentDef, type Boot } from './api';
 import { DEFAULT_SHELL, SEP } from './platform';
@@ -80,6 +80,18 @@ function subscribe(f: () => void) {
 export function useStore<T>(sel: (s: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => sel(state));
 }
+
+/** Like useStore, but holds its last value while `on` is false, so a hidden panel doesn't re-render. */
+export function useStoreWhile<T>(on: boolean, sel: (s: AppState) => T): T {
+  const held = useRef<{ v: T } | null>(null);
+  return useSyncExternalStore(subscribe, () => {
+    if (on || !held.current) held.current = { v: sel(state) };
+    return held.current.v;
+  });
+}
+
+/** Sessions working right now. */
+export const isLive = (s: WfSessionSummary) => s.running > 0 || (!s.turnDone && Date.now() - s.updated < 60_000);
 
 /* ---------- actions ---------- */
 

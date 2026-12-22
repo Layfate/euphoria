@@ -513,7 +513,12 @@ fn parse_hex(c: &str) -> Option<Color> {
 }
 
 fn create_window(app: &AppHandle) -> tauri::Result<()> {
-    let dark = store::read(|st| st.settings.theme == "dark");
+    // the page's --bg for each theme (src/renderer/themes.ts), so nothing flashes before it paints
+    let bg = store::read(|st| match st.settings.theme.as_str() {
+        "light" => Color(0xf1, 0xf0, 0xec, 255),
+        "solarized" => Color(0xf3, 0xec, 0xd8, 255),
+        _ => Color(0x0d, 0x0d, 0x0f, 255),
+    });
     let shots = std::env::var_os("EUPHORIA_SHOTS").is_some();
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Euphoria")
@@ -533,7 +538,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .focused(!shots)
         // the page handles file drops itself (UI Library)
         .disable_drag_drop_handler()
-        .background_color(if dark { Color(0x14, 0x14, 0x16, 255) } else { Color(0xf6, 0xf5, 0xf2, 255) })
+        .background_color(bg)
         .build()?;
     // Show the window even if the page never reports in, so a broken page is visible.
     std::thread::spawn(move || {

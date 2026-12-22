@@ -25,7 +25,7 @@ export function AgentLogo({ agent, size = 18 }: { agent: AgentKind; size?: numbe
   if (agent === 'claude')
     return (
       <svg {...common}>
-        <path d={CLAUDE} fill="#D97757" />
+        <path d={CLAUDE} style={{ fill: 'var(--logo-claude)' }} />
       </svg>
     );
   if (agent === 'codex')
@@ -33,9 +33,9 @@ export function AgentLogo({ agent, size = 18 }: { agent: AgentKind; size?: numbe
       <svg {...common}>
         <defs>
           <linearGradient id={`cx${gid}`} gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="3" y2="21">
-            <stop stopColor="#B1A7FF" />
-            <stop offset=".5" stopColor="#7A9DFF" />
-            <stop offset="1" stopColor="#3941FF" />
+            <stop style={{ stopColor: 'var(--logo-codex-1)' }} />
+            <stop offset=".5" style={{ stopColor: 'var(--logo-codex-2)' }} />
+            <stop offset="1" style={{ stopColor: 'var(--logo-codex-3)' }} />
           </linearGradient>
         </defs>
         <path d={CODEX} fill={`url(#cx${gid})`} transform="translate(-1.5 -1.5) scale(1.125)" />
@@ -82,7 +82,7 @@ function PowerShellLogo({ size }: { size: number }) {
 function BashLogo({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 128 128" aria-hidden className="brand-logo brand-shell">
-      <path fill="#293138" d="M112.205 26.129 71.8 2.142A15.326 15.326 0 0 0 64.005 0c-2.688 0-5.386.717-7.796 2.152L15.795 26.14C10.976 28.999 8 34.289 8 40.018v47.975c0 5.729 2.967 11.019 7.796 13.878L56.2 125.858A15.193 15.193 0 0 0 63.995 128a15.32 15.32 0 0 0 7.796-2.142l40.414-23.987c4.819-2.86 7.796-8.16 7.796-13.878V40.007c0-5.718-2.967-11.019-7.796-13.878z" />
+      <path fill="#293138" style={{ stroke: 'var(--logo-edge)' }} strokeWidth={5} d="M112.205 26.129 71.8 2.142A15.326 15.326 0 0 0 64.005 0c-2.688 0-5.386.717-7.796 2.152L15.795 26.14C10.976 28.999 8 34.289 8 40.018v47.975c0 5.729 2.967 11.019 7.796 13.878L56.2 125.858A15.193 15.193 0 0 0 63.995 128a15.32 15.32 0 0 0 7.796-2.142l40.414-23.987c4.819-2.86 7.796-8.16 7.796-13.878V40.007c0-5.718-2.967-11.019-7.796-13.878z" />
       <path fill="#fff" d="M80.915 101.036l.063 3.448c0 .418-.267.889-.588 1.06l-2.046 1.178c-.321.16-.6-.032-.6-.45l-.032-3.394c-1.745.728-3.523.9-4.647.45-.214-.086-.31-.397-.225-.76l.739-3.117c.064-.246.193-.493.364-.643a.726.726 0 0 1 .193-.139c.117-.064.235-.075.332-.032 1.22.407 2.773.214 4.272-.535 1.907-.964 3.18-2.913 3.16-4.84-.022-1.757-.964-2.474-3.267-2.496-2.934.01-5.675-.567-5.718-4.894-.032-3.555 1.81-7.26 4.744-9.595l-.032-3.48c0-.428.257-.9.589-1.07l1.98-1.264c.322-.161.6.042.6.46l.033 3.48c1.456-.578 2.72-.738 3.865-.47.247.063.364.406.257.802l-.77 3.084a1.372 1.372 0 0 1-.354.622.825.825 0 0 1-.203.15c-.108.053-.204.064-.3.053-.525-.118-1.767-.385-3.727.6-2.056 1.038-2.773 2.827-2.763 4.155.022 1.585.825 2.066 3.63 2.11 3.738.063 5.344 1.691 5.387 5.45.053 3.684-1.917 7.657-4.937 10.077z" />
       <path fill="#4fa847" d="m101.614 92.619-10.066 6.018c-.268.16-.46.332-.46.653v2.635c0 .32.214.46.481.3l10.216-6.212c.268-.16.31-.45.31-.77v-2.324c0-.322-.213-.45-.481-.3z" />
     </svg>
@@ -99,10 +99,18 @@ export function ShellLogo({ shell, size = 16 }: { shell: string; size?: number }
 
 /** Agent logo with the account's colour as a small corner dot, so two Claude accounts still read apart. */
 export function AccMark({ agent, color, size = 16 }: { agent: AgentKind; color: string; size?: number }) {
+  // The dot scales with the logo, and its gap is cut out of the logo itself, so the mark sits cleanly
+  // on any surface: panels, selected rows, dialogs, the active tab.
+  const dot = Math.max(5, Math.round(size * 0.38));
+  const at = size + 1.5 - dot / 2;
+  const cut = dot / 2 + 1.25;
+  const mask = `radial-gradient(circle at ${at}px ${at}px, transparent ${cut - 0.25}px, #000 ${cut + 0.25}px)`;
   return (
     <span className="acc-mark" style={{ width: size, height: size }}>
-      <AgentLogo agent={agent} size={size} />
-      <span className="acc-mark-dot" style={{ background: color }} />
+      <span className="acc-mark-logo" style={{ maskImage: mask, WebkitMaskImage: mask }}>
+        <AgentLogo agent={agent} size={size} />
+      </span>
+      <span className="acc-mark-dot" style={{ background: color, width: dot, height: dot }} />
     </span>
   );
 }
