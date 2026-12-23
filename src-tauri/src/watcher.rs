@@ -6,12 +6,12 @@
 
 use crate::accounts::{is_claude_like, logs_dir};
 use crate::types::*;
-use chrono::{Datelike, Local, TimeZone};
+use crate::history::day_of;
 use indexmap::IndexMap;
 use notify::{RecursiveMode, Watcher as _};
 use regex::Regex;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 const MAX_TURNS: usize = 80;
 const WINDOW_MS: i64 = 36 * 3_600_000;
+/// Logs are read in pieces of this size, so opening a huge one doesn't fill the memory.
+const PIECE: u64 = 8 << 20;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -119,7 +121,8 @@ struct FileState {
     step_key: String,
     step: i64,
     seen_usage: HashSet<String>,
-    tokens_today: i64,
+    /// Local day → tokens. By day, because Euphoria can stay open past midnight.
+    tokens_by_day: HashMap<String, i64>,
     open_calls: IndexMap<String, OpenCall>,
     item_counter: u64,
 }
@@ -151,10 +154,13 @@ fn first_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-fn is_today(ts: i64) -> bool {
-    let Some(d) = Local.timestamp_millis_opt(ts).single() else { return false };
-    let n = Local::now();
-    d.year() == n.year() && d.ordinal() == n.ordinal()
+/// The start of a long text, line breaks kept. The … tells the reader (and `env::redact`) it was cut.
+fn head(s: &str, n: usize) -> String {
+    let mut out = first_chars(s, n);
+    if out.len() < s.len() {
+        out.push('…');
+    }
+    out
 }
 
 fn parse_ts(v: Option<&Json>) -> i64 {
@@ -218,7 +224,18 @@ fn tool_result_text(content: &Json) -> String {
     }
 }
 
-fn clean_prompt(s: &str) -> String {
+/// New tokens in a Claude `usage` record: everything except what was read back from the cache.
+pub fn claude_tokens(u: &Json) -> i64 {
+    ["input_tokens", "output_tokens", "cache_creation_input_tokens"].iter().map(|k| u.get(k).and_then(Json::as_i64).unwrap_or(0)).sum()
+}
+
+/// The same for a Codex `token_count` event, whose total does include cached input.
+pub fn codex_tokens(payload: &Json) -> i64 {
+    let n = |k: &str| payload.pointer(&format!("/info/last_token_usage/{k}")).and_then(Json::as_i64).unwrap_or(0);
+    (n("total_tokens") - n("cached_input_tokens")).max(0)
+}
+
+pub fn clean_prompt(s: &str) -> String {
     static RES: LazyLock<[(Regex, &str); 5]> = LazyLock::new(|| {
         [
             (Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").unwrap(), ""),
@@ -247,7 +264,7 @@ fn prompt_node(turn_id: &str, prompt: &str, ts: i64) -> WfNode {
         id: format!("{turn_id}:p"),
         kind: "prompt",
         label: clip(prompt, 90),
-        detail: Some(first_chars(prompt, 2000)),
+        detail: Some(head(prompt, 2000)),
         result: None,
         status: "ok",
         start: ts,
@@ -276,6 +293,11 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn push(&mut self, label: String, status: &'static str, ts: i64) {
         Wf::push(self.activity, self.f, self.key, label, status, ts);
+    }
+
+    fn spend(&mut self, ts: i64, tokens: i64) {
+        self.f.session.tokens += tokens;
+        *self.f.tokens_by_day.entry(day_of(ts)).or_default() += tokens;
     }
 
     fn cur_turn(&mut self, ts: i64) -> usize {
@@ -328,7 +350,7 @@ impl Ctx<'_> {
             None => WfNode { id: format!("{}:r", t.id), kind: "reply", label: String::new(), detail: None, result: None, status: "ok", start: ts, end: None, step: 1_000_000_000, sidechain: None },
         };
         r.label = clip(text, 90);
-        r.detail = Some(first_chars(text, 2000));
+        r.detail = Some(head(text, 2000));
         r.end = Some(ts);
         t.nodes.push(r);
     }
@@ -372,7 +394,8 @@ impl Ctx<'_> {
             }
         }
         if let Some(sid) = str_of(d, "sessionId").filter(|x| !x.is_empty()) {
-            if s.session_id != sid && s.start == 0 {
+            // `claude --resume` goes by the file's name; the id inside can be an older session's
+            if s.session_id.is_empty() {
                 s.session_id = sid.into();
             }
         }
@@ -438,11 +461,7 @@ impl Ctx<'_> {
         if let (Some(u), Some(mid)) = (get(m, "usage"), str_of(m, "id")) {
             if !self.f.seen_usage.contains(mid) {
                 self.f.seen_usage.insert(mid.into());
-                let n = ["input_tokens", "output_tokens", "cache_creation_input_tokens"].iter().map(|k| u.get(k).and_then(Json::as_i64).unwrap_or(0)).sum::<i64>();
-                self.f.session.tokens += n;
-                if is_today(ts) {
-                    self.f.tokens_today += n;
-                }
+                self.spend(ts, claude_tokens(u));
             }
         }
         let Json::Array(items) = content else { return };
@@ -547,13 +566,7 @@ impl Ctx<'_> {
                     }
                 }
                 "token_count" => {
-                    let n = p.pointer("/info/last_token_usage/total_tokens").and_then(Json::as_i64).unwrap_or(0);
-                    if n != 0 {
-                        self.f.session.tokens += n;
-                        if is_today(ts) {
-                            self.f.tokens_today += n;
-                        }
-                    }
+                    self.spend(ts, codex_tokens(p));
                 }
                 "item_completed" => {
                     if let Some(item) = get(p, "item") {
@@ -654,7 +667,7 @@ impl Ctx<'_> {
             t.prompt = text.clone();
             if let Some(pn) = t.nodes.first_mut() {
                 pn.label = clip(&text, 90);
-                pn.detail = Some(first_chars(&text, 2000));
+                pn.detail = Some(head(&text, 2000));
             }
             if self.f.session.title.is_empty() {
                 self.f.session.title = clip(&text, 70);
@@ -732,14 +745,43 @@ impl Ctx<'_> {
 impl Wf {
     /// Read whatever was appended to `file` since last time. Returns true when the session changed.
     fn read(&mut self, account: &Account, file: &Path) -> bool {
+        let Ok(size) = fs::metadata(file).map(|m| m.len()) else { return false };
+        let mut changed = false;
+        loop {
+            let (more, at) = self.read_piece(account, file, size);
+            changed |= more;
+            if at.is_none_or(|at| at >= size) {
+                return changed;
+            }
+        }
+    }
+
+    /// One piece of `file`: whether the session changed, and how far it got (None when nothing was read).
+    fn read_piece(&mut self, account: &Account, file: &Path, size: u64) -> (bool, Option<u64>) {
         let key = file.to_string_lossy().into_owned();
-        let Ok(meta) = fs::metadata(file) else { return false };
-        let size = meta.len();
         if self.files.get(&key).is_some_and(|f| size < f.offset) {
             // file was rewritten: start over
             self.files.shift_remove(&key);
         }
-        let f = self.files.entry(key.clone()).or_insert_with(|| FileState {
+        let f = self.state(account, file);
+        if size == f.offset {
+            return (false, None);
+        }
+        let mut buf = vec![];
+        let ok = fs::File::open(file).and_then(|mut h| {
+            h.seek(SeekFrom::Start(f.offset))?;
+            h.take((size - f.offset).min(PIECE)).read_to_end(&mut buf)
+        });
+        if ok.is_err() || buf.is_empty() {
+            return (false, None);
+        }
+        let at = f.offset + buf.len() as u64;
+        (self.feed(&key, &buf), Some(at))
+    }
+
+    fn state(&mut self, account: &Account, file: &Path) -> &mut FileState {
+        let key = file.to_string_lossy().into_owned();
+        self.files.entry(key.clone()).or_insert_with(|| FileState {
             account_id: account.id.clone(),
             claude: is_claude_like(account),
             offset: 0,
@@ -748,7 +790,7 @@ impl Wf {
             step_key: String::new(),
             step: 0,
             seen_usage: HashSet::new(),
-            tokens_today: 0,
+            tokens_by_day: HashMap::new(),
             open_calls: IndexMap::new(),
             item_counter: 0,
             session: WfSession {
@@ -763,25 +805,19 @@ impl Wf {
                 turns: vec![],
                 tokens: 0,
             },
-        });
-        if size == f.offset {
-            return false;
-        }
-        let mut buf = vec![];
-        let ok = fs::File::open(file).and_then(|mut h| {
-            h.seek(SeekFrom::Start(f.offset))?;
-            h.take(size - f.offset).read_to_end(&mut buf)
-        });
-        if ok.is_err() {
-            return false;
-        }
+        })
+    }
+
+    /// Take in the next bytes of a log that `read_piece` or `read_once` has opened.
+    fn feed(&mut self, key: &str, buf: &[u8]) -> bool {
+        let Some(f) = self.files.get_mut(key) else { return false };
         f.offset += buf.len() as u64;
         let mut data = std::mem::take(&mut f.partial);
-        data.extend_from_slice(&buf);
+        data.extend_from_slice(buf);
         let cut = data.iter().rposition(|&b| b == b'\n').map(|i| i + 1).unwrap_or(0);
         f.partial = data.split_off(cut);
         let claude = f.claude;
-        let mut ctx = Ctx { key: &key, f, activity: &mut self.activity };
+        let mut ctx = Ctx { key, f, activity: &mut self.activity };
         for line in data.split(|&b| b == b'\n') {
             let line = String::from_utf8_lossy(line);
             if line.trim().is_empty() {
@@ -839,6 +875,28 @@ impl Wf {
     }
 }
 
+/// One log from start to end, for sessions the watcher doesn't follow.
+pub fn read_once(account: &Account, file: &Path) -> Option<WfSession> {
+    let mut wf = Wf { files: IndexMap::new(), activity: vec![] };
+    if is_packed(file) {
+        let key = file.to_string_lossy().into_owned();
+        wf.state(account, file);
+        let mut r = zstd::Decoder::new(fs::File::open(file).ok()?).ok()?;
+        loop {
+            let mut buf = vec![];
+            // a damaged file still shows what could be read
+            let ok = (&mut r).take(PIECE).read_to_end(&mut buf);
+            wf.feed(&key, &buf);
+            if ok.is_err() || buf.is_empty() {
+                break;
+            }
+        }
+    } else {
+        wf.read(account, file);
+    }
+    wf.files.into_values().next().map(|f| f.session).filter(|s| !s.turns.is_empty())
+}
+
 /* ---------- the running watcher ---------- */
 
 enum Msg {
@@ -859,8 +917,13 @@ fn is_log(p: &Path) -> bool {
     p.extension().is_some_and(|e| e == "jsonl") && !p.components().any(|c| c.as_os_str().eq_ignore_ascii_case("subagents"))
 }
 
-/// Recently modified logs below `dir` (fs events can be missed).
-fn scan(dir: &Path, depth: u32, cutoff: i64, out: &mut Vec<PathBuf>) {
+/// Codex compresses the logs of older sessions.
+pub fn is_packed(p: &Path) -> bool {
+    p.to_string_lossy().ends_with(".jsonl.zst")
+}
+
+/// Logs below `dir` modified since `cutoff` (fs events can be missed).
+pub fn scan(dir: &Path, depth: u32, cutoff: i64, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
@@ -870,7 +933,7 @@ fn scan(dir: &Path, depth: u32, cutoff: i64, out: &mut Vec<PathBuf>) {
             if depth < 4 && name != "subagents" && name != "tool-results" {
                 scan(&p, depth + 1, cutoff, out);
             }
-        } else if p.extension().is_some_and(|x| x == "jsonl") {
+        } else if p.extension().is_some_and(|x| x == "jsonl") || is_packed(&p) {
             let mtime = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
             if mtime >= cutoff {
                 out.push(p);
@@ -947,7 +1010,7 @@ impl Watcher {
                     let changed = std::mem::take(&mut dirty);
                     let (sums, act) = {
                         let g = wf.lock().unwrap();
-                        (g.summaries(), last_n(&g.activity, 150))
+                        (g.summaries(), latest(&g.activity))
                     };
                     emit(changed, sums, act);
                 }
@@ -997,15 +1060,16 @@ impl Watcher {
     }
 
     pub fn activity_log(&self) -> Vec<ActivityEvent> {
-        last_n(&self.wf.lock().unwrap().activity, 150)
+        latest(&self.wf.lock().unwrap().activity)
     }
 
     pub fn usage_today(&self, account_id: &str) -> (u32, i64) {
         let g = self.wf.lock().unwrap();
+        let today = day_of(now_ms());
         let (mut sessions, mut tokens) = (0, 0);
         for f in g.files.values().filter(|f| f.account_id == account_id) {
-            tokens += f.tokens_today;
-            if f.session.updated != 0 && is_today(f.session.updated) && !f.session.turns.is_empty() {
+            tokens += f.tokens_by_day.get(&today).copied().unwrap_or(0);
+            if f.session.updated != 0 && day_of(f.session.updated) == today && !f.session.turns.is_empty() {
                 sessions += 1;
             }
         }
@@ -1013,8 +1077,33 @@ impl Watcher {
     }
 }
 
-fn last_n<T: Clone>(v: &[T], n: usize) -> Vec<T> {
-    v[v.len().saturating_sub(n)..].to_vec()
+/// An open turn that has logged nothing for this long counts as abandoned: interrupting the CLI
+/// or running one of its own commands (/model) also leaves a turn open.
+const QUIET_MS: i64 = 10 * 60_000;
+
+/// Sessions in this account and folder that were active since `started_at`.
+fn in_tab<'a>(sums: &'a [WfSessionSummary], account_id: &'a str, cwd: &str, started_at: i64) -> impl Iterator<Item = &'a WfSessionSummary> {
+    let norm = |p: &str| p.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let cwd = norm(cwd);
+    sums.iter().filter(move |s| s.account_id == account_id && s.updated >= started_at - 3000 && norm(&s.cwd) == cwd)
+}
+
+/// Is an agent in the middle of something in this account and folder, since `started_at`?
+/// Tabs that share both can't be told apart, so work in one counts for all of them.
+pub fn working(sums: &[WfSessionSummary], account_id: &str, cwd: &str, started_at: i64, now: i64) -> bool {
+    in_tab(sums, account_id, cwd, started_at).any(|s| s.running > 0 || (!s.turn_done && now - s.updated < QUIET_MS))
+}
+
+/// The session that just ended its turn in this tab, if one did (and didn't merely go quiet).
+pub fn finished<'a>(sums: &'a [WfSessionSummary], account_id: &'a str, cwd: &str, started_at: i64, now: i64) -> Option<&'a WfSessionSummary> {
+    in_tab(sums, account_id, cwd, started_at).filter(|s| s.turn_done && s.running == 0 && now - s.updated < 60_000).max_by_key(|s| s.updated)
+}
+
+/// The newest events, oldest first. Logs are read one after another, so they don't come in order.
+fn latest(all: &[ActivityEvent]) -> Vec<ActivityEvent> {
+    let mut v = all.to_vec();
+    v.sort_by_key(|e| e.ts);
+    v.split_off(v.len().saturating_sub(150))
 }
 
 #[cfg(test)]
@@ -1060,6 +1149,59 @@ mod tests {
         assert_eq!(t.nodes[1].step, t.nodes[2].step);
         let sum = &wf.summaries()[0];
         assert_eq!((sum.ok, sum.fail, sum.running), (1, 1, 0));
+    }
+
+    #[test]
+    fn working_means_an_open_turn_in_that_tab() {
+        let min = 60_000;
+        let now = 1_000 * min;
+        let sum = |running: u32, turn_done: bool, updated: i64| WfSessionSummary {
+            key: "k".into(), session_id: "s".into(), account_id: "a1".into(), agent: "claude".into(), cwd: "C:\\Work\\App".into(), title: String::new(),
+            start: 0, updated, ok: 0, fail: 0, running, tokens: 0, recent: vec![], last_prompt: String::new(), turn_done,
+        };
+        let started = now - 60 * min;
+        let busy = |s: WfSessionSummary| working(&[s], "a1", "c:/work/app/", started, now);
+        assert!(busy(sum(1, false, now - 40 * min)), "a long tool call logs nothing until it ends");
+        assert!(busy(sum(0, false, now - min)), "thinking");
+        assert!(!busy(sum(0, false, now - 11 * min)), "left open, long quiet");
+        assert!(!busy(sum(0, true, now)), "turn finished");
+        assert!(!busy(sum(1, false, started - min)), "from before the tab started");
+        assert!(!working(&[sum(1, false, now)], "a2", "C:\\Work\\App", started, now), "other account");
+        assert!(!working(&[sum(1, false, now)], "a1", "C:\\Work", started, now), "other folder");
+    }
+
+    #[test]
+    fn finished_means_the_turn_ended_just_now() {
+        let now = 10_000_000;
+        let sum = |id: &str, turn_done: bool, updated: i64| WfSessionSummary {
+            key: id.into(), session_id: id.into(), account_id: "a1".into(), agent: "claude".into(), cwd: "/w".into(), title: String::new(),
+            start: 0, updated, ok: 0, fail: 0, running: 0, tokens: 0, recent: vec![], last_prompt: String::new(), turn_done,
+        };
+        let id = |s: &[WfSessionSummary]| finished(s, "a1", "/w/", now - 100_000, now).map(|s| s.key.clone());
+        assert_eq!(id(&[sum("old", true, now - 90_000), sum("new", true, now - 1000)]).as_deref(), Some("new"));
+        assert_eq!(id(&[sum("quiet", false, now - 1000)]), None);
+        assert_eq!(id(&[sum("earlier", true, now - 90_000)]), None);
+    }
+
+    /// Bigger than one piece, with a line that crosses the edge.
+    #[test]
+    fn long_logs_are_read_in_pieces() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("big.jsonl");
+        let big = "x".repeat(3 << 20);
+        let text: String = (0..4)
+            .map(|i| json!({ "type": "user", "timestamp": format!("2026-12-04T01:00:0{i}Z"), "message": { "content": format!("prompt {i} {big}") } }).to_string() + "\n")
+            .collect();
+        assert!(text.len() as u64 > PIECE);
+        fs::write(&file, text).unwrap();
+        let s = read_once(&acc("claude"), &file).unwrap();
+        assert_eq!(s.turns.iter().map(|t| &t.prompt[..8]).collect::<Vec<_>>(), ["prompt 0", "prompt 1", "prompt 2", "prompt 3"]);
+    }
+
+    #[test]
+    fn long_text_is_marked_as_cut() {
+        assert_eq!(head("a\nb", 3), "a\nb");
+        assert_eq!(head("a\nbé", 3), "a\nb…");
     }
 
     #[test]

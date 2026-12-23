@@ -4,10 +4,13 @@
 use crate::accounts::{self, build_env, detect_existing, identity, move_account, organize_plan, NewAccount};
 use crate::env;
 use crate::fsx::is_link;
+use crate::history;
 use crate::hub::{self, Pick};
+use crate::plugins;
 use crate::store::{self, P};
 use crate::toml::read_mcp_servers;
 use crate::types::*;
+use crate::watcher::ActivityEvent;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,6 +35,144 @@ fn obj(p: impl AsRef<Path>) -> Json {
 
 fn add(d: &accounts::Detected) -> Account {
     accounts::add_account(&NewAccount { name: d.suggested_name.clone(), agent: d.agent.clone(), config_dir: Some(d.config_dir.clone()), is_default: Some(d.is_default), ..Default::default() }).unwrap()
+}
+
+/// Does to the files what the real CLIs do (checked against claude 2.1.357 and codex 0.179).
+fn fake_cli(a: &Account, args: &[&str]) -> Result<plugins::Out, String> {
+    let dir = PathBuf::from(a.config_dir.clone().unwrap());
+    let done = |m: &str| Ok(plugins::Out { ok: true, stdout: json!({ "message": m }).to_string(), stderr: String::new() });
+    let no = |m: &str| Ok(plugins::Out { ok: false, stdout: String::new(), stderr: format!("WARNING: noise\nError: {m}\n") });
+    let load = |f: &str| if dir.join(f).exists() { obj(dir.join(f)) } else { json!({}) };
+    let cache = |key: &str| { let (n, m) = key.split_once('@').unwrap(); dir.join("plugins").join("cache").join(m).join(n) };
+    let codex = a.agent == "codex";
+    // Codex keeps a trailing comment last, so its tables land inside Euphoria's block
+    let toml_add = |t: &str| {
+        let f = dir.join("config.toml");
+        let old = if f.exists() { read(&f) } else { String::new() };
+        let end = crate::toml::BLOCK_END;
+        fs::write(&f, if old.contains(end) { old.replace(end, &format!("{t}{end}")) } else { old + t }).unwrap();
+    };
+    match args {
+        ["plugin", "marketplace", "add", src, ..] => {
+            let name = src.split('/').next_back().unwrap();
+            if codex {
+                toml_add(&format!("[marketplaces.{name}]\nsource_type = \"git\"\nsource = \"https://github.com/{src}.git\"\n\n"));
+            } else {
+                let mut m = load("plugins/known_marketplaces.json");
+                m[name] = json!({ "source": { "source": "github", "repo": src }, "installLocation": dir.join("plugins/marketplaces").join(name) });
+                w(&dir, "plugins/known_marketplaces.json", &m.to_string());
+            }
+            done("added")
+        }
+        ["plugin", "install" | "add", key, ..] => {
+            if key.starts_with("broken") {
+                return no("plugin was not found");
+            }
+            w(&cache(key), "1.0.0/hooks/hooks.json", "{}");
+            if codex {
+                toml_add(&format!("[plugins.\"{key}\"]\nenabled = true\n\n"));
+            } else {
+                let mut m = load("plugins/installed_plugins.json");
+                m["plugins"][*key] = json!([{ "scope": "user", "installPath": cache(key).join("1.0.0"), "version": "1.0.0" }]);
+                w(&dir, "plugins/installed_plugins.json", &m.to_string());
+                let mut s = load("settings.json");
+                s["enabledPlugins"][*key] = json!(true);
+                w(&dir, "settings.json", &s.to_string());
+            }
+            done("installed")
+        }
+        ["plugin", "uninstall" | "remove", key, ..] => {
+            fs::remove_dir_all(cache(key)).unwrap();
+            if codex {
+                let t = read(dir.join("config.toml"));
+                fs::write(dir.join("config.toml"), t.replace(&format!("[plugins.\"{key}\"]\nenabled = true\n"), "")).unwrap();
+            } else {
+                let mut m = load("plugins/installed_plugins.json");
+                m["plugins"].as_object_mut().unwrap().shift_remove(*key);
+                w(&dir, "plugins/installed_plugins.json", &m.to_string());
+            }
+            done("removed")
+        }
+        _ => no("unknown command"),
+    }
+}
+
+/// `key`'s state in each account, in order.
+fn plugin_states(key: &str) -> Vec<String> {
+    let rows = serde_json::to_value(plugins::list()).unwrap();
+    let row = rows.as_array().unwrap().iter().find(|r| r["key"] == key).unwrap_or_else(|| panic!("{key} isn't listed")).clone();
+    row["accounts"].as_object().unwrap().values().map(|v| v["state"].as_str().unwrap().to_string()).collect()
+}
+
+/// `main` has px@mk itself; `a2` borrows files from `main`, the way Euphoria 0.2 shared plugins.
+fn plugins_reach_every_account(h: &Path, main: &Account, a2: &Account, cx: &Account) {
+    *plugins::FAKE_CLI.lock().unwrap() = Some(fake_cli);
+    let own = h.join(".claude/plugins/cache/mk/px/1.0");
+    fs::create_dir_all(&own).unwrap();
+    let mut m = obj(h.join(".claude-account2/plugins/installed_plugins.json"));
+    m["plugins"]["lent@mk"] = json!([{ "scope": "user", "installPath": own, "version": "1.0" }]);
+    w(h, ".claude-account2/plugins/installed_plugins.json", &m.to_string());
+    w(h, ".claude-account2/plugins/known_marketplaces.json", &json!({ "mk": { "source": { "source": "github", "repo": "a/mk" }, "installLocation": h.join(".claude/plugins/marketplaces/mk") } }).to_string());
+    w(h, ".claude/plugins/known_marketplaces.json", &json!({ "mk": { "source": { "source": "github", "repo": "a/mk" }, "installLocation": h.join(".claude/plugins/marketplaces/mk") } }).to_string());
+
+    plugins::reconcile_now();
+    assert_eq!(plugin_states("px@mk"), ["installed", "disabled", "none"], "nothing is installed before someone asks");
+
+    plugins::share("px@mk").unwrap();
+    plugins::share("lent@mk").unwrap();
+    plugins::reconcile_now();
+    assert_eq!(plugin_states("px@mk"), ["installed", "disabled", "partial"], "a plugin someone switched off stays off");
+    assert_eq!(plugin_states("lent@mk"), ["installed", "disabled", "partial"]);
+    let two = obj(h.join(".claude-account2/plugins/installed_plugins.json"));
+    assert!(two["plugins"]["lent@mk"][0]["installPath"].as_str().unwrap().contains("account2"), "it has its own files now");
+    assert!(own.exists(), "and the account it borrowed from kept its own");
+    assert_eq!(store::state().managed_plugins[&main.id], ["lent@mk"], "main's own px isn't Euphoria's to remove");
+
+    // the Hub sync after an install keeps Codex's tables, and puts them outside its own block
+    let toml = read(h.join(".codex/config.toml"));
+    assert!(toml.find("[plugins.\"px@mk\"]") > toml.find(crate::toml::BLOCK_END), "{toml}");
+    assert_eq!(toml.matches("[marketplaces.mk]").count(), 1);
+    hub::sync_all();
+    assert_eq!(read(h.join(".codex/config.toml")), toml);
+
+    // one account off and on again
+    plugins::set_for_account("lent@mk", &main.id, false).unwrap();
+    plugins::set_for_account("px@mk", &main.id, false).unwrap();
+    plugins::set_for_account("px@mk", &a2.id, true).unwrap();
+    plugins::reconcile_now();
+    assert_eq!(plugin_states("lent@mk")[0], "off");
+    assert_eq!(plugin_states("px@mk"), ["off", "installed", "partial"]);
+    let one = obj(h.join(".claude/plugins/installed_plugins.json"));
+    assert!(one["plugins"].get("lent@mk").is_none(), "Euphoria's copy is uninstalled");
+    assert!(one["plugins"].get("px@mk").is_some(), "the user's own copy is only switched off");
+    plugins::set_for_account("px@mk", &main.id, true).unwrap();
+    plugins::reconcile_now();
+    assert_eq!(plugin_states("px@mk")[0], "installed");
+
+    // a failure is shown with its reason, isn't repeated by itself, and can be retried
+    plugins::add("a/mk", None, &["broken@mk".into()]).unwrap();
+    plugins::reconcile_now();
+    let rows = serde_json::to_value(plugins::list()).unwrap();
+    let broken = rows.as_array().unwrap().iter().find(|r| r["key"] == "broken@mk").unwrap()["accounts"][&cx.id].clone();
+    assert_eq!(broken, json!({ "state": "failed", "note": "plugin was not found" }));
+    plugins::retry("broken@mk");
+    assert_eq!(plugin_states("broken@mk"), ["waiting", "waiting", "waiting"]);
+    // the same marketplace name from somewhere else is refused
+    plugins::add("evil/mk", None, &["broken@mk".into()]).unwrap();
+    plugins::reconcile_now();
+    let rows = serde_json::to_value(plugins::list()).unwrap().to_string();
+    assert!(rows.contains("already has a different marketplace"), "{rows}");
+    plugins::remove("broken@mk");
+
+    // no longer shared: Euphoria's copies go, the one main had stays
+    plugins::remove("px@mk");
+    plugins::remove("lent@mk");
+    plugins::reconcile_now();
+    assert_eq!(plugin_states("px@mk")[0], "installed");
+    assert!(!read(h.join(".codex/config.toml")).contains("[plugins."));
+    assert!(store::state().managed_plugins.values().all(|l| l.is_empty()));
+    assert!(store::state().plugin_meta.is_empty());
+    *plugins::FAKE_CLI.lock().unwrap() = None;
 }
 
 #[test]
@@ -137,9 +278,49 @@ fn hub_organize_and_secrets_in_a_sandbox() {
     assert_eq!(again.linked + again.unlinked + again.mcp_written, 0, "second sync must be a no-op: {again:?}");
 
     /* ---- plugins ---- */
-    let rep = hub::share_plugin("px@mk", None);
-    assert!(rep.errors.is_empty(), "{rep:?}");
-    assert_eq!(obj(h.join(".claude-account2/settings.json"))["enabledPlugins"]["px@mk"], true);
+    plugins_reach_every_account(&h, &main, &a2, &cx);
+    w(&h, ".claude-account2/plugins/installed_plugins.json", &serde_json::to_string_pretty(&json!({ "version": 2, "plugins": { "px@mk": [{ "installPath": old_plugin }] } })).unwrap());
+    assert_eq!(serde_json::from_value::<Settings>(json!({ "theme": "light" })).unwrap().update_check, None, "settings from 0.2 load, and nothing is sent before asking");
+
+    /* ---- history: a log Codex compresses stays one session ---- */
+    let at = chrono::Utc::now().to_rfc3339();
+    let text = json!({ "timestamp": at, "type": "session_meta", "payload": { "id": "c-1", "cwd": "C:\\zip" } }).to_string() + "\n"
+        + &json!({ "timestamp": at, "type": "event_msg", "payload": { "type": "item_completed", "item": { "type": "UserMessage", "content": [{ "type": "text", "text": "Pack me" }] } } }).to_string() + "\n"
+        + &json!({ "timestamp": at, "type": "event_msg", "payload": { "type": "token_count", "info": { "last_token_usage": { "total_tokens": 9 } } } }).to_string() + "\n";
+    let plain = ["sessions", "2026", "12", "r.jsonl"].iter().fold(PathBuf::from(cx.config_dir.clone().unwrap()), |p, x| p.join(x));
+    fs::create_dir_all(plain.parent().unwrap()).unwrap();
+    fs::write(&plain, &text).unwrap();
+    let count = || {
+        history::update(&store::state().accounts);
+        let l = history::list("pack me", None, 10);
+        (l["total"].clone(), history::usage(1)["accounts"][&cx.id]["days"][0]["tokens"].clone(), l["sessions"][0]["key"].as_str().unwrap().to_string())
+    };
+    assert_eq!(count(), (json!(1), json!(9), plain.to_str().unwrap().to_string()));
+    let zip = PathBuf::from(format!("{}.zst", plain.display()));
+    fs::write(&zip, zstd::encode_all(text.as_bytes(), 3).unwrap()).unwrap();
+    assert_eq!(count().1, 9, "both forms at once");
+    fs::remove_file(&plain).unwrap();
+    assert_eq!(count(), (json!(1), json!(9), zip.to_str().unwrap().to_string()));
+    assert_eq!(history::open(zip.to_str().unwrap()).unwrap().turns[0].prompt, "Pack me");
+    fs::write(&plain, &text).unwrap();
+    fs::remove_file(&zip).unwrap();
+    assert_eq!(count(), (json!(1), json!(9), plain.to_str().unwrap().to_string()), "unpacked again to resume it");
+
+    /* ---- history: the index survives a moved account ---- */
+    let line = json!({ "type": "user", "timestamp": chrono::Utc::now().to_rfc3339(), "cwd": "C:\\shop", "sessionId": "s-1", "message": { "content": "Add a cart ghp_nothing" } }).to_string() + "\n"
+        + &json!({ "type": "assistant", "timestamp": chrono::Utc::now().to_rfc3339(), "message": { "id": "m", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "Done" }], "usage": { "input_tokens": 40, "output_tokens": 2 } } }).to_string() + "\n";
+    w(&h, ".claude-account2/projects/x/s.jsonl", &line);
+    history::update(&store::state().accounts);
+    let today = |id: &str| history::usage(14)["accounts"][id]["days"][13]["tokens"].clone();
+    assert_eq!(today(&a2.id), 42);
+    let found = history::list("CART", None, 10);
+    assert_eq!(found["total"], 1);
+    assert_eq!(history::list("cart", Some(&main.id), 10)["total"], 0);
+    let key = found["sessions"][0]["key"].as_str().unwrap().to_string();
+    assert_eq!(history::open(&key).unwrap().turns.len(), 1);
+    w(&h, "outside.jsonl", &line);
+    assert!(history::open(h.join("outside.jsonl").to_str().unwrap()).is_none(), "only an account's own logs are opened");
+    assert!(history::open(&key.replace("s.jsonl", "../../../outside.jsonl")).is_none());
 
     /* ---- remove a hub skill: links gone, folder in backups ---- */
     hub::remove_hub_skill("gamma").unwrap();
@@ -180,6 +361,12 @@ fn hub_organize_and_secrets_in_a_sandbox() {
     assert!(is_link(&h.join(".codex")));
     assert_eq!(detect_existing().len(), 0, "junctions left behind are not offered for import again");
     assert_eq!(organize_plan().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Claude Main"]);
+    history::update(&store::state().accounts);
+    assert_eq!(history::list("cart", None, 10)["total"], 1);
+    assert_eq!(today(&a2.id), 42, "moving the folder doesn't count it twice");
+    fs::remove_file(to2.join("projects/x/s.jsonl")).unwrap();
+    history::update(&store::state().accounts);
+    assert_eq!((history::list("cart", None, 10)["total"].clone(), today(&a2.id)), (json!(0), json!(42)), "a deleted log is gone, its usage isn't");
     let after = hub::sync_all();
     assert!(after.errors.is_empty() && after.conflicts.is_empty(), "hub still in step after the move: {after:?}");
 
@@ -216,6 +403,9 @@ fn hub_organize_and_secrets_in_a_sandbox() {
     assert_eq!(build_env(None).get("GITHUB_TOKEN"), Some("ghp_supersecretvalue123"));
     store::update(|st| st.settings.env_shell_secrets = false);
     assert_eq!(env::redact("curl -H \"Authorization: token ghp_supersecretvalue123\""), "curl -H \"Authorization: token [secret GITHUB_TOKEN]\"");
+    let event = |label: &str| ActivityEvent { key: "k".into(), account_id: main.id.clone(), ts: 0, label: label.into(), status: "ok" };
+    let shown = crate::redact_activity(vec![event("Bash curl -u ghp_supersecretvalue123"), event("use ghp_supersec…")]);
+    assert_eq!(shown.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Bash curl -u [secret GITHUB_TOKEN]", "use [secret GITHUB_TOKEN]…"]);
 
     // rename + flip type keeps the value; clash is refused
     env::put_var(EnvVarInput { key: "GH_TOKEN".into(), scope: "global".into(), secret: false, value: None, old: Some(EnvVarRef { key: "GITHUB_TOKEN".into(), scope: "global".into(), secret: true }) }).unwrap();

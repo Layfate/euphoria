@@ -13,7 +13,7 @@
 
 Run multiple agent accounts side by side, share one set of skills, MCP servers, plugins and secrets across all of them, and follow every session as a live workflow graph built from local logs.
 
-<a href="https://github.com/Layfate/euphoria/releases/latest"><img src="docs/badges/release.svg" alt="Release v0.2.0" /></a>
+<a href="https://github.com/Layfate/euphoria/releases/latest"><img src="docs/badges/release.svg" alt="Release v0.3.0" /></a>
 <a href="#-download"><img src="docs/badges/platform.svg" alt="Platform: Windows, macOS, Linux" /></a>
 <a href="https://tauri.app"><img src="docs/badges/tauri.svg" alt="Tauri 2" /></a>
 <a href="https://www.rust-lang.org"><img src="docs/badges/rust.svg" alt="Rust core" /></a>
@@ -60,13 +60,13 @@ Every AI agent, and every account of the same agent, keeps its own configuration
 
 | | |
 |---|---|
-| 🖥️ **Terminals** | Agent CLIs and shells in tabs and split panes, each in its own pseudo-terminal. Resume the last session in one click; open tabs are restored on launch. |
-| 🤖 **AI Agents** | Detects existing agent installations and imports them with their sign-in. Shows account status and daily usage, and consolidates scattered configuration folders into one location, leaving a link behind for compatibility. |
+| 🖥️ **Terminals** | Agent CLIs and shells in tabs and split panes, each in its own pseudo-terminal. Resume the last session in one click; open tabs are restored on launch. A tab is marked when its agent finishes, with a desktop notification if Euphoria is in the background, and closing one that is still working asks first. |
+| 🤖 **AI Agents** | Detects existing agent installations and imports them with their sign-in. Shows account status, two weeks of token usage and Codex plan limits, and consolidates scattered configuration folders into one location, leaving a link behind for compatibility. |
 | 🧩 **Skills** | One skills folder linked into every account. Collect existing skills, disable any of them per account, or write new ones. |
 | 🔌 **MCP servers** | Define a server once and Euphoria writes it into each agent's configuration, leaving servers you added by hand untouched. |
-| 📦 **Plugins** | See the plugins installed on each account and share them with the others. |
+| 📦 **Plugins** | Choose a plugin once and Euphoria installs it on every Claude and Codex account, including ones you add later, using each agent's own installer. Turn it off for any account. |
 | 🔐 **Env & Secrets** | One environment for every agent. Secrets are encrypted with the operating system's credential store, can be scoped to a single account, and are masked in the UI and redacted from logs. |
-| 🕸️ **Workflow** | A live graph of every session (prompts, parallel tool calls, failures and replies) built entirely from local logs, at zero token cost. |
+| 🕸️ **Workflow** | A live graph of every session (prompts, parallel tool calls, failures and replies) built entirely from local logs, at zero token cost. Search every past session and resume it. |
 | 🎨 **UI Library** | Moodboards of images, links and notes that agents read as design reference. |
 | 🌗 **Themes** | Dark, light and solarized, with optional film-grain, stochastic or dithered textures. |
 
@@ -74,7 +74,7 @@ Every AI agent, and every account of the same agent, keeps its own configuration
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/agents.png" alt="AI Agents" /><p align="center"><b>AI Agents</b>: every account, its sign-in and today's usage</p></td>
+    <td width="50%"><img src="docs/screenshots/agents.png" alt="AI Agents" /><p align="center"><b>AI Agents</b>: every account, its sign-in and usage</p></td>
     <td width="50%"><img src="docs/screenshots/skills.png" alt="Skills" /><p align="center"><b>Skills</b>: one folder, linked into every account</p></td>
   </tr>
   <tr>
@@ -82,7 +82,8 @@ Every AI agent, and every account of the same agent, keeps its own configuration
     <td width="50%"><img src="docs/screenshots/env.png" alt="Env and Secrets" /><p align="center"><b>Env & Secrets</b>: encrypted, masked by default</p></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/library.png" alt="UI Library" /><p align="center"><b>UI Library</b>: moodboards that double as agent skills</p></td>
+    <td width="50%"><img src="docs/screenshots/plugins.png" alt="Plugins" /><p align="center"><b>Plugins</b>: choose once, installed everywhere</p></td>
+    <td width="50%"><img src="docs/screenshots/library.png" alt="UI Library" /><p align="center"><b>UI Library</b>: moodboards that double as agent skills</p></td>
   </tr>
 </table>
 
@@ -151,6 +152,16 @@ flowchart LR
 
 Plain shell tabs only get Global secrets if you turn on *Give secrets to plain shells*.
 
+### Plugins
+
+Euphoria keeps the list of plugins you chose and runs `claude plugin install` or `codex plugin add` for each account, so every account has its own copy. It only uninstalls copies it installed itself.
+
+A plugin made only for Claude still installs in Codex, where its skills, commands and MCP servers work but its agents and hooks may not. The Plugins page marks it **Partial**. Grok accounts don't get plugins.
+
+### Usage
+
+Token counts come from the agents' own logs. They leave out what was read from the prompt cache, and sub-agents, which keep separate logs. Plan limits are shown for Codex, which records them; Claude doesn't.
+
 ## 📂 Where your data lives
 
 | Path | What |
@@ -161,6 +172,7 @@ Plain shell tabs only get Global secrets if you turn on *Give secrets to plain s
 | `~/.euphoria/hub/skills/` | Shared skills, linked into every account |
 | `~/.euphoria/hub/mcp.json` | Shared MCP server definitions |
 | `~/.euphoria/hub/.env` | Global plain-text variables (the Raw editor) |
+| `~/.euphoria/history.json` | Index of past sessions (titles, folders, tokens per day), built from the agents' logs. Safe to delete |
 | `~/.euphoria/library/` | UI Library collections and their images |
 | `~/.euphoria/backups/<time>/` | A copy of every file Euphoria changed or moved, taken before the change |
 
@@ -177,11 +189,13 @@ euphoria/
 │   ├── src/
 │   │   ├── main.rs        Window, IPC dispatch, eu-asset:// image protocol
 │   │   ├── accounts.rs    Agent kinds, detection, per-account environment, Organize
-│   │   ├── hub.rs         Skill junctions, MCP merge, plugin sharing
+│   │   ├── hub.rs         Skill junctions, MCP merge
+│   │   ├── plugins.rs     Installs the shared plugins through each agent's CLI
 │   │   ├── env.rs         Env & Secrets: scopes, import/export, redaction
 │   │   ├── secrets.rs     DPAPI on Windows; Keychain / Secret Service key elsewhere
 │   │   ├── toml.rs        TOML reader/writer for MCP server blocks
 │   │   ├── watcher.rs     Workflow graphs from agent session logs (JSONL)
+│   │   ├── history.rs     Index of every past session, usage per day, plan limits
 │   │   ├── library.rs     UI Library and its reference skills
 │   │   ├── pty.rs         Terminals (ConPTY on Windows)
 │   │   └── store.rs       Paths, state file, backups, .env parsing
@@ -197,7 +211,7 @@ euphoria/
 npm test
 ```
 
-The Rust suite covers TOML round trips, `.env` editing, secret detection, session log parsing, links, secret encryption, and one end-to-end sandbox run that imports fake accounts, collects and syncs skills and MCP servers, shares a plugin, moves accounts into `~/.euphoria/accounts`, and checks that secret values never reach a file in clear text. It runs entirely in a temporary folder and never touches your real accounts, and CI runs it on Windows, macOS and Linux.
+The Rust suite covers TOML round trips, `.env` editing, secret detection, session log parsing, links, secret encryption, and one end-to-end sandbox run that imports fake accounts, collects and syncs skills and MCP servers, installs and removes plugins through a stand-in CLI, indexes past sessions, moves accounts into `~/.euphoria/accounts`, and checks that secret values never reach a file in clear text. It runs entirely in a temporary folder and never touches your real accounts, and CI runs it on Windows, macOS and Linux.
 
 To drive the real app against a throwaway home and capture every panel (Windows, through WebView2's DevTools port):
 
@@ -210,7 +224,12 @@ node scripts/shots.mjs --home C:\temp\euphoria-sandbox --out shots
 
 ## 🔒 Privacy
 
-Everything stays on your computer under `~/.euphoria`. Euphoria makes no network requests of its own: the Workflow view reads log files that the agent CLIs already write, and secrets are only handed to the processes that need them.
+Everything stays on your computer under `~/.euphoria`. The Workflow view and usage read log files that the agent CLIs already write, and secrets are only handed to the processes that need them.
+
+Euphoria uses the network in two cases:
+
+- **Update check:** once a day it asks GitHub for the newest release number, only if you said yes. *Check now* in Settings asks once.
+- **Plugins:** when you add or share a plugin, the agent's CLI downloads it from the source you chose.
 
 ## 📄 License
 

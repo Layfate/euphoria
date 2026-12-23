@@ -277,6 +277,7 @@ pub fn add_account(input: &NewAccount) -> Result<Account, String> {
             model: non_empty(&input.model),
             share_skills: true,
             share_mcp: true,
+            share_plugins: true,
             created_at: now_ms(),
         };
         st.accounts.push(acc.clone());

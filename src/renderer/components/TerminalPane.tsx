@@ -216,14 +216,14 @@ export function focusTerm(tabId: string) {
   registry.get(tabId)?.term.focus();
 }
 
-export async function restartTab(tab: TabState, resume = false) {
+export async function restartTab(tab: TabState, resume: boolean | string = false) {
   const e = registry.get(tab.id);
   if (!e || e.spawning) return;
   e.spawning = true;
   try {
     e.term.reset();
     e.size = `${e.term.cols}x${e.term.rows}`;
-    const info = await api.spawn({ tabId: tab.id, accountId: tab.accountId, cwd: tab.cwd, cols: e.term.cols, rows: e.term.rows, resume });
+    const info = await api.spawn({ tabId: tab.id, accountId: tab.accountId, cwd: tab.cwd, cols: e.term.cols, rows: e.term.rows, resume: !!resume, session: typeof resume === 'string' ? resume : undefined });
     e.spawned = true;
     fitTerm(tab.id, e); // the pane may have been resized while it started
     setState((s) => ({ tabStarted: { ...s.tabStarted, [tab.id]: info.startedAt }, exited: { ...s.exited, [tab.id]: false } }));
@@ -248,7 +248,7 @@ export const TerminalPane = memo(function TerminalPane({ tab, active, visible, s
     const doFit = () => {
       if (!fitTerm(tab.id, e)) return;
       if (!e.spawned && !e.spawning && !getState().exited[tab.id]) {
-        const resume = pendingResume.has(tab.id);
+        const resume = pendingResume.get(tab.id);
         pendingResume.delete(tab.id);
         restartTab(tab, resume);
       }

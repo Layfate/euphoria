@@ -4,8 +4,10 @@
 mod accounts;
 mod env;
 mod fsx;
+mod history;
 mod hub;
 mod library;
+mod plugins;
 mod pty;
 mod secrets;
 mod store;
@@ -17,13 +19,15 @@ mod watcher;
 mod sandbox_tests;
 
 use serde_json::{json, Value};
-use std::sync::{Arc, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::http::{Response, StatusCode};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::window::Color;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use types::*;
 use watcher::Watcher;
@@ -50,6 +54,82 @@ fn redact_summaries(list: Vec<watcher::WfSessionSummary>) -> Vec<watcher::WfSess
         x.last_prompt = env::redact(&x.last_prompt);
         x
     }).collect()
+}
+
+fn redact_activity(list: Vec<watcher::ActivityEvent>) -> Vec<watcher::ActivityEvent> {
+    list.into_iter().map(|mut x| {
+        x.label = env::redact(&x.label);
+        x
+    }).collect()
+}
+
+/// Agent terminals that closing would interrupt: all of them, or just `only`.
+/// `known` is false for agents without a session log, which might be busy or not.
+fn busy_tabs(only: Option<&str>) -> Vec<Value> {
+    let tabs = pty::live_tabs();
+    let sums = watcher().summaries();
+    tabs.into_iter()
+        .filter(|t| only.is_none_or(|id| id == t.tab_id))
+        .filter_map(|t| {
+            let a = store::account(t.account_id.as_deref()?)?;
+            let known = accounts::logs_dir(&a).is_some();
+            let busy = !known || watcher::working(&sums, &a.id, &t.cwd, t.started_at, now_ms());
+            busy.then(|| json!({ "tabId": t.tab_id, "known": known }))
+        })
+        .collect()
+}
+
+/// Tabs that were busy at the last look and whose turn has ended since.
+fn newly_finished(busy: &mut HashSet<String>, tabs: &[pty::PtyInfo], sums: &[watcher::WfSessionSummary], now: i64) -> Vec<pty::PtyInfo> {
+    busy.retain(|id| tabs.iter().any(|t| t.tab_id == *id));
+    let mut done = vec![];
+    for t in tabs {
+        let Some(acc) = t.account_id.as_deref() else { continue };
+        if watcher::working(sums, acc, &t.cwd, t.started_at, now) {
+            busy.insert(t.tab_id.clone());
+        } else if busy.remove(&t.tab_id) && watcher::finished(sums, acc, &t.cwd, t.started_at, now).is_some() {
+            done.push(t.clone());
+        }
+    }
+    done
+}
+
+/// After every log update: tell the page, and the desktop, about agents that have just finished.
+fn watch_for_finished(sums: &[watcher::WfSessionSummary]) {
+    static BUSY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let done = newly_finished(BUSY.lock().unwrap().get_or_insert_default(), &pty::live_tabs(), sums, now_ms());
+    if done.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        // an agent can go straight on, for instance when a background task reports back
+        std::thread::sleep(Duration::from_millis(1500));
+        let sums = watcher().summaries();
+        let mut told = HashSet::new();
+        for t in done {
+            let Some(a) = t.account_id.as_deref().and_then(store::account) else { continue };
+            if watcher::working(&sums, &a.id, &t.cwd, t.started_at, now_ms()) {
+                continue;
+            }
+            let Some(s) = watcher::finished(&sums, &a.id, &t.cwd, t.started_at, now_ms()) else { continue };
+            send("agent:done", json!([t.tab_id]));
+            // tabs on the same account and folder can't be told apart: one notification for all of them
+            if told.insert(s.key.clone()) {
+                notify_finished(&a.name, &s.title);
+            }
+        }
+    });
+}
+
+fn notify_finished(account: &str, title: &str) {
+    let away = main_window().is_some_and(|w| !w.is_focused().unwrap_or(true));
+    if !away || !store::read(|st| st.settings.notify) || std::env::var_os("EUPHORIA_SHOTS").is_some() {
+        return;
+    }
+    if let Some(w) = main_window() {
+        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    }
+    let _ = APP.get().unwrap().notification().builder().title(format!("{account} is done")).body(env::redact(title)).show();
 }
 
 fn auto_sync() -> SyncReport {
@@ -182,6 +262,7 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
             store::update(|st| st.imported_once = true);
             refresh_watcher();
             auto_sync();
+            plugins::reconcile();
             ok(store::state().accounts)
         }
         "accounts:skipImport" => {
@@ -196,6 +277,7 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
             }
             refresh_watcher();
             auto_sync();
+            plugins::reconcile();
             ok(acc)
         }
         "accounts:update" => {
@@ -211,6 +293,9 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
             });
             if share_changed {
                 auto_sync();
+            }
+            if next.share_plugins != cur.share_plugins {
+                plugins::reconcile();
             }
             ok(next)
         }
@@ -242,6 +327,7 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
                 st.accounts.retain(|x| x.id != id);
                 st.tabs.retain(|t| t.account_id.as_deref() != Some(id.as_str()));
                 st.managed_mcp.shift_remove(&id);
+                st.managed_plugins.shift_remove(&id);
             });
             refresh_watcher();
             Ok(Value::Null)
@@ -258,9 +344,16 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
             let busy = |id: &str| pty::live_tabs().iter().any(|t| t.account_id.as_deref() == Some(id));
             let results: Vec<Value> = ids
                 .iter()
-                .map(|id| match accounts::move_account(id, busy) {
-                    Ok(to) => json!({ "id": id, "ok": true, "to": to }),
-                    Err(e) => json!({ "id": id, "ok": false, "error": e }),
+                .map(|id| {
+                    let lock = plugins::account_lock(id);
+                    let moved = match lock.try_lock() {
+                        Ok(_guard) => accounts::move_account(id, busy),
+                        Err(_) => Err("Its plugins are still installing. Try again in a moment.".into()),
+                    };
+                    match moved {
+                        Ok(to) => json!({ "id": id, "ok": true, "to": to }),
+                        Err(e) => json!({ "id": id, "ok": false, "error": e }),
+                    }
                 })
                 .collect();
             refresh_watcher();
@@ -293,6 +386,12 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
                 st.recent_dirs.clone()
             });
             ok(recent)
+        }
+        "pty:busy" => ok(busy_tabs(a.opt(0).as_deref())),
+        "app:quit" => {
+            // destroy skips the close request, which would ask again
+            main_window().map_or(Ok(()), |w| w.destroy()).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
         }
         "pty:kill" => {
             pty::kill_tab(&a.s(0));
@@ -380,13 +479,31 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
             hub::set_mcp_meta(&a.s(0), &a.v(1))?;
             ok(auto_sync())
         }
-        "hub:plugins" => ok(hub::list_plugins()),
-        "hub:sharePlugin" => {
-            let targets: Option<Vec<String>> = a.t(1).ok();
-            ok(hub::share_plugin(&a.s(0), targets.as_deref()))
+        "plugins:list" => ok(plugins::list()),
+        "plugins:preview" => plugins::preview(&a.s(0)),
+        "plugins:add" => {
+            plugins::add(&a.s(0), a.opt(1), &a.t::<Vec<String>>(2)?)?;
+            plugins::reconcile();
+            Ok(Value::Null)
         }
-        "hub:pluginEnabled" => {
-            hub::set_plugin_enabled(&a.s(0), &a.s(1), a.b(2))?;
+        "plugins:share" => {
+            plugins::share(&a.s(0))?;
+            plugins::reconcile();
+            Ok(Value::Null)
+        }
+        "plugins:set" => {
+            plugins::set_for_account(&a.s(0), &a.s(1), a.b(2))?;
+            plugins::reconcile();
+            Ok(Value::Null)
+        }
+        "plugins:retry" => {
+            plugins::retry(&a.s(0));
+            plugins::reconcile();
+            Ok(Value::Null)
+        }
+        "plugins:remove" => {
+            plugins::remove(&a.s(0));
+            plugins::reconcile();
             Ok(Value::Null)
         }
         "hub:env:get" => ok(hub::read_env_text()),
@@ -425,8 +542,9 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
         /* workflow */
         "wf:summaries" => ok(redact_summaries(watcher().summaries())),
         "wf:session" => {
-            let Some(mut s) = watcher().session(&a.s(0)) else { return Ok(Value::Null) };
+            let Some(mut s) = watcher().session(&a.s(0)).or_else(|| history::open(&a.s(0))) else { return Ok(Value::Null) };
             if store::read(|st| st.settings.env_redact) {
+                s.title = env::redact(&s.title);
                 for t in &mut s.turns {
                     t.prompt = env::redact(&t.prompt);
                     for n in &mut t.nodes {
@@ -438,7 +556,16 @@ fn dispatch(channel: &str, a: Args) -> Result<Value, String> {
             }
             ok(s)
         }
-        "wf:activity" => ok(watcher().activity_log()),
+        "wf:activity" => ok(redact_activity(watcher().activity_log())),
+
+        "history:list" => {
+            history::refresh();
+            ok(history::list(&a.s(0), a.opt(1).as_deref(), 300))
+        }
+        "history:usage" => {
+            history::refresh();
+            ok(history::usage(14))
+        }
 
         /* library */
         "lib:get" => ok(library::get_library()),
@@ -540,6 +667,19 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .disable_drag_drop_handler()
         .background_color(bg)
         .build()?;
+    // Closing the window ends every terminal, so ask first while an agent is working.
+    let w = win.clone();
+    win.on_window_event(move |ev| {
+        if let WindowEvent::CloseRequested { api, .. } = ev {
+            let busy = busy_tabs(None);
+            if !busy.is_empty() {
+                api.prevent_close();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+                send("app:confirmClose", json!([busy]));
+            }
+        }
+    });
     // Show the window even if the page never reports in, so a broken page is visible.
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
@@ -626,6 +766,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol("eu-asset", |_ctx, req, responder| {
             let path = req.uri().path().to_string();
             std::thread::spawn(move || responder.respond(asset_response(&path)));
@@ -636,7 +777,8 @@ fn main() {
             store::load_state();
             library::load_library();
             let w = Watcher::start(Box::new(|changed, summaries, activity| {
-                send("wf:update", json!([{ "changed": changed, "summaries": redact_summaries(summaries), "activity": activity }]));
+                watch_for_finished(&summaries);
+                send("wf:update", json!([{ "changed": changed, "summaries": redact_summaries(summaries), "activity": redact_activity(activity) }]));
             }));
             let _ = WATCHER.set(w);
             create_window(&handle)?;
@@ -644,9 +786,11 @@ fn main() {
             // a running CLI can rewrite its .claude.json from memory; quietly re-apply the Hub every 10 min
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_millis(1500));
+                auto_sync();
+                plugins::reconcile();
                 loop {
-                    auto_sync();
                     std::thread::sleep(Duration::from_secs(600));
+                    auto_sync();
                 }
             });
             Ok(())
@@ -664,4 +808,30 @@ fn main() {
             pty::kill_all();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_is_finished_once_when_its_turn_ends() {
+        let now = 50_000_000;
+        let tab = |id: &str, acc: &str| pty::PtyInfo { tab_id: id.into(), account_id: Some(acc.into()), cwd: "/w".into(), started_at: 1, pid: 1 };
+        let sum = |acc: &str, turn_done: bool, updated: i64| watcher::WfSessionSummary {
+            key: acc.into(), session_id: "s".into(), account_id: acc.into(), agent: "claude".into(), cwd: "/w".into(), title: String::new(),
+            start: 1, updated, ok: 0, fail: 0, running: 0, tokens: 0, recent: vec![], last_prompt: String::new(), turn_done,
+        };
+        let tabs = [tab("t1", "a"), tab("t2", "b")];
+        let mut busy = HashSet::new();
+        let mut look = |a: bool, b: bool| newly_finished(&mut busy, &tabs, &[sum("a", a, now), sum("b", b, now)], now).iter().map(|t| t.tab_id.clone()).collect::<Vec<_>>();
+        assert!(look(true, true).is_empty(), "already done when Euphoria started");
+        assert!(look(false, true).is_empty(), "working");
+        assert_eq!(look(true, true), ["t1"]);
+        assert!(look(true, true).is_empty(), "told once");
+        look(false, false);
+        // went quiet without ending its turn: not finished
+        assert!(newly_finished(&mut busy, &tabs, &[sum("a", false, now)], now + 20 * 60_000).is_empty());
+        assert!(newly_finished(&mut busy, &[], &[], now).is_empty() && busy.is_empty(), "closed tabs are forgotten");
+    }
 }

@@ -306,13 +306,32 @@ pub fn redact(text: &str) -> String {
     if text.is_empty() || !store::read(|st| st.settings.env_redact) {
         return text.to_string();
     }
+    mask(text, &secret_values())
+}
+
+/// Shortest piece of a secret worth hiding at the end of shortened text.
+const MIN_CUT: usize = 4;
+
+fn mask(text: &str, secrets: &[(String, String)]) -> String {
     let mut out = text.to_string();
-    for (name, value) in secret_values() {
-        if out.contains(&value) {
-            out = out.replace(&value, &format!("[secret {name}]"));
+    for (name, value) in secrets {
+        if out.contains(value) {
+            out = out.replace(value, &format!("[secret {name}]"));
         }
     }
-    out
+    // Labels are shortened before they get here, so the text can end halfway through a secret.
+    let Some(body) = out.strip_suffix('…') else { return out };
+    let cut = secrets
+        .iter()
+        .filter_map(|(name, value)| {
+            let ends = value.char_indices().map(|(i, _)| i).skip(MIN_CUT).collect::<Vec<_>>();
+            ends.into_iter().rev().find(|&i| body.ends_with(&value[..i])).map(|i| (i, name))
+        })
+        .max();
+    match cut {
+        Some((len, name)) => format!("{}[secret {name}]…", &body[..body.len() - len]),
+        None => out,
+    }
 }
 
 #[cfg(test)]
@@ -333,6 +352,19 @@ mod tests {
         assert_eq!(parse_env(&set_env_line("", "U", Some("http://x/#frag")))["U"], "http://x/#frag");
         // dots in names are literal, not regex wildcards
         assert_eq!(set_env_line("AxB=1\nA.B=2\n", "A.B", None), "AxB=1\n");
+    }
+
+    #[test]
+    fn mask_hides_whole_and_cut_off_secrets() {
+        let secrets = [("GH".to_string(), "ghp_supersecret".to_string()), ("PIN".to_string(), "пароль-123".to_string())];
+        assert_eq!(mask("use ghp_supersecret now", &secrets), "use [secret GH] now");
+        assert_eq!(mask("use ghp_super…", &secrets), "use [secret GH]…");
+        assert_eq!(mask("use пароль-…", &secrets), "use [secret PIN]…");
+        assert_eq!(mask("ghp_supersecret and ghp_su…", &secrets), "[secret GH] and [secret GH]…");
+        // too short to tell, not shortened, or nothing secret
+        for s in ["use gh…", "use ghp_super", "plain text…", "…"] {
+            assert_eq!(mask(s, &secrets), s);
+        }
     }
 
     #[test]

@@ -1,11 +1,11 @@
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import type { WfNode, WfSession, WfTurn } from '../../shared/types';
-import { api } from '../api';
+import type { PastSession, WfNode, WfSession, WfTurn } from '../../shared/types';
+import { api, on } from '../api';
 import { Icon } from '../components/icons';
 import { AccMark } from '../components/logos';
-import { Empty } from '../components/ui';
+import { Btn, Empty } from '../components/ui';
 import { markListScroll, WorkflowGraph } from '../components/WorkflowGraph';
-import { fmtAgo, fmtDur, fmtTokens, isLive, setState, shortPath, useStore, useStoreWhile } from '../store';
+import { fmtAgo, fmtDur, fmtTokens, isLive, openTab, setState, shortPath, useStore, useStoreWhile } from '../store';
 
 function turnStats(t: WfTurn) {
   let ok = 0, fail = 0, run = 0;
@@ -40,6 +40,22 @@ export const WorkflowView = memo(function WorkflowView({ visible }: { visible: b
   const [sel, setSel] = useState<WfNode | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [, tick] = useState(0);
+  const [all, setAll] = useState(false);
+  const [past, setPast] = useState<{ sessions: PastSession[]; total: number; indexing: boolean } | null>(null);
+
+  // everything the logs still hold, not just the last 36 hours
+  useEffect(() => {
+    if (!visible || !all) return;
+    let gone = false;
+    const load = () => api.history(q, filter === 'all' ? undefined : filter).then((r) => !gone && setPast(r)).catch(() => {});
+    const first = setTimeout(load, 120);
+    const off = on('history:changed', load);
+    return () => {
+      gone = true;
+      clearTimeout(first);
+      off();
+    };
+  }, [visible, all, q, filter]);
 
   useEffect(() => {
     if (!visible) return;
@@ -55,7 +71,7 @@ export const WorkflowView = memo(function WorkflowView({ visible }: { visible: b
     [summaries, filter, q],
   );
 
-  const key = focus && summaries.some((s) => s.key === focus) ? focus : list[0]?.key;
+  const key = all ? (focus ?? past?.sessions[0]?.key) : focus && summaries.some((s) => s.key === focus) ? focus : list[0]?.key;
 
   const wanted = useRef(key);
   wanted.current = key;
@@ -84,13 +100,25 @@ export const WorkflowView = memo(function WorkflowView({ visible }: { visible: b
 
   const acc = (id: string) => accounts.find((a) => a.id === id);
   const turns = session ? [...session.turns].reverse() : [];
-  const sum = summaries.find((s) => s.key === key);
+  // an older session has no live summary; its own turns say the same
+  const sum = useMemo(() => {
+    const live = summaries.find((s) => s.key === key);
+    if (live || !session || session.key !== key) return live;
+    const n = session.turns.map(turnStats).reduce((a, b) => ({ ok: a.ok + b.ok, fail: a.fail + b.fail, run: a.run + b.run }), { ok: 0, fail: 0, run: 0 });
+    return { ...session, ok: n.ok, fail: n.fail, running: 0 };
+  }, [summaries, key, session]);
+  const live = summaries.find((s) => s.key === key);
+  const canResume = !!sum && !!acc(sum.accountId) && sum.agent !== 'grok' && !(live && isLive(live));
   const totalDur = session && session.turns.length ? (session.turns[session.turns.length - 1].end ?? session.updated) - session.turns[0].start : 0;
 
   return (
     <div className="wf">
       <aside className="wf-list">
         <div className="wf-list-head">
+          <div className="seg wf-range">
+            <button className={all ? '' : 'on'} aria-pressed={!all} onClick={() => { setAll(false); setSel(null); }}>Recent</button>
+            <button className={all ? 'on' : ''} aria-pressed={all} onClick={() => { setAll(true); setSel(null); }}>All history</button>
+          </div>
           <div className="search">
             <Icon name="search" size={13} />
             <input placeholder="Search sessions" value={query} onChange={(e) => setQ(e.target.value)} />
@@ -105,7 +133,27 @@ export const WorkflowView = memo(function WorkflowView({ visible }: { visible: b
           </select>
         </div>
         <div className="wf-sessions">
-          {list.map((s) => {
+          {all && past?.sessions.map((s) => {
+            const a = acc(s.accountId);
+            return (
+              <button key={s.key} className={`wf-item${s.key === key ? ' on' : ''}`} onClick={() => { setState({ focusSession: s.key }); setSel(null); }}>
+                <div className="wf-item-top">
+                  {a && <AccMark agent={a.agent} color={a.color} size={13} />}
+                  <span className="wf-item-title">{s.title}</span>
+                  <span className="wf-ago">{fmtAgo(s.updated)}</span>
+                </div>
+                <div className="wf-item-meta">
+                  <span>{shortPath(s.cwd, home).split(/[\\/]/).slice(-2).join('\\')}</span>
+                  <span className="grow" />
+                  <span>{fmtTokens(s.tokens)}</span>
+                </div>
+              </button>
+            );
+          })}
+          {all && past && past.total > past.sessions.length && <p className="dim pad">Showing the newest {past.sessions.length} of {past.total}. Search to find older ones.</p>}
+          {all && (!past || past.indexing) && <p className="dim pad" role="status">Reading your logs…</p>}
+          {all && past && !past.indexing && !past.sessions.length && <p className="dim pad">{q ? `No session matches “${q}”.` : 'No sessions in your logs yet.'}</p>}
+          {!all && list.map((s) => {
             const a = acc(s.accountId);
             const live = isLive(s);
             return (
@@ -125,7 +173,7 @@ export const WorkflowView = memo(function WorkflowView({ visible }: { visible: b
               </button>
             );
           })}
-          {!list.length && <p className="dim pad">No sessions in the last 36 hours yet. Start a CLI and they show up here live.</p>}
+          {!all && !list.length && <p className="dim pad">No sessions in the last 36 hours yet. Start a CLI and they show up here live.</p>}
         </div>
       </aside>
 
@@ -141,6 +189,8 @@ export const WorkflowView = memo(function WorkflowView({ visible }: { visible: b
               <div className="wf-head-title">
                 {acc(sum.accountId) && <AccMark agent={acc(sum.accountId)!.agent} color={acc(sum.accountId)!.color} size={18} />}
                 <h2>{sum.title}</h2>
+                <span className="grow" />
+                {canResume && <Btn small kind="line" icon="history" title="Open a terminal that goes on with this session" onClick={() => openTab(sum.accountId, sum.cwd, sum.sessionId)}>Resume</Btn>}
               </div>
               <div className="wf-head-meta">
                 <span>{acc(sum.accountId)?.name}</span>

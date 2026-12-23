@@ -168,6 +168,8 @@ pub fn load_state() {
         skill_meta: field(&m, "skillMeta"),
         mcp_meta: field(&m, "mcpMeta"),
         managed_mcp: field(&m, "managedMcp"),
+        plugin_meta: field(&m, "pluginMeta"),
+        managed_plugins: field(&m, "managedPlugins"),
         imported_once: field(&m, "importedOnce"),
         secret_vars: field(&m, "secretVars"),
     };

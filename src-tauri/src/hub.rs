@@ -1,5 +1,5 @@
 //! The Hub: shared skills (junctioned into every account), shared MCP servers (merged into each
-//! account's .claude.json / Codex config.toml managed block) and Claude plugin sharing.
+//! account's .claude.json / Codex config.toml managed block). Plugins are in plugins.rs.
 
 use crate::accounts::{claude_json_path, codex_config_path, config_dir, is_claude_like, skills_dir};
 use crate::fsx::{self, is_link, link_target, points_into, same_path};
@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 /* ---------- skills ---------- */
@@ -494,6 +494,9 @@ pub fn sync_mcp(rep: &mut SyncReport) {
     let hub = read_hub_mcp();
     let mut managed_out: Vec<(String, Vec<String>)> = vec![];
     for a in mcp_accounts(&st) {
+        // the agent's own CLI is changing these files right now; the sync that follows it does this account
+        let lock = crate::plugins::account_lock(&a.id);
+        let Ok(_guard) = lock.try_lock() else { continue };
         let desired: Vec<&String> = hub.keys().filter(|n| mcp_wanted(&st, n, &a)).collect();
         let r: Result<(), String> = (|| {
             if is_claude_like(&a) {
@@ -559,7 +562,8 @@ pub fn sync_mcp(rep: &mut SyncReport) {
                     block.insert((*n).clone(), c);
                     managed.push((*n).clone());
                 }
-                let next = replace_block(&text, &render_block(&block));
+                let written = st.managed_mcp.get(&a.id).cloned().unwrap_or_default();
+                let next = replace_block(&text, &render_block(&block), &written);
                 managed_out.push((a.id.clone(), managed));
                 if next != text {
                     backup_file(&file, &format!("mcp/{}", label_name(&a.name)));
@@ -602,158 +606,6 @@ pub fn delete_hub_mcp(name: &str) -> Result<(), String> {
     let mut hub = read_hub_mcp();
     hub.shift_remove(name);
     write_hub_mcp(&hub)
-}
-
-/* ---------- plugins (Claude) ---------- */
-
-struct PluginFiles {
-    installed: PathBuf,
-    markets: PathBuf,
-    settings: PathBuf,
-}
-
-fn plugin_files(a: &Account) -> PluginFiles {
-    let d = config_dir(a).unwrap_or_default();
-    PluginFiles { installed: d.join("plugins").join("installed_plugins.json"), markets: d.join("plugins").join("known_marketplaces.json"), settings: d.join("settings.json") }
-}
-
-fn obj_at(m: &JsonMap, k: &str) -> JsonMap {
-    match m.get(k) {
-        Some(Json::Object(o)) => o.clone(),
-        _ => JsonMap::new(),
-    }
-}
-
-fn truthy(v: Option<&Json>) -> bool {
-    !matches!(v, None | Some(Json::Null) | Some(Json::Bool(false))) && v != Some(&json!(0)) && v != Some(&json!(""))
-}
-
-#[derive(Serialize)]
-pub struct PluginRow {
-    key: String,
-    name: String,
-    marketplace: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
-    accounts: IndexMap<String, &'static str>,
-}
-
-fn claude_accounts(st: &EuphoriaState) -> Vec<Account> {
-    st.accounts.iter().filter(|a| is_claude_like(a) && config_dir(a).is_some()).cloned().collect()
-}
-
-pub fn list_plugins() -> Vec<PluginRow> {
-    let st = store::state();
-    let accs = claude_accounts(&st);
-    let mut rows: IndexMap<String, PluginRow> = IndexMap::new();
-    for a in &accs {
-        let f = plugin_files(a);
-        let inst = obj_at(&read_obj(&f.installed), "plugins");
-        let enabled = obj_at(&read_obj(&f.settings), "enabledPlugins");
-        let mut keys: Vec<&String> = inst.keys().collect();
-        for k in enabled.keys() {
-            if !keys.contains(&k) {
-                keys.push(k);
-            }
-        }
-        for key in keys {
-            let mut parts = key.splitn(2, '@');
-            let name = parts.next().unwrap_or_default().to_string();
-            let marketplace = parts.next().unwrap_or_default().to_string();
-            let row = rows.entry(key.clone()).or_insert_with(|| PluginRow { key: key.clone(), name, marketplace, version: None, accounts: IndexMap::new() });
-            if row.version.is_none() {
-                row.version = inst.get(key).and_then(|e| e.get(0)).and_then(|e| e.get("version")).and_then(Json::as_str).map(str::to_string);
-            }
-            let v = if truthy(inst.get(key)) {
-                if truthy(enabled.get(key)) { "enabled" } else { "installed" }
-            } else {
-                "none"
-            };
-            row.accounts.insert(a.id.clone(), v);
-        }
-    }
-    let mut out: Vec<PluginRow> = rows.into_values().collect();
-    for r in &mut out {
-        for a in &accs {
-            r.accounts.entry(a.id.clone()).or_insert("none");
-        }
-    }
-    out.sort_by_key(|r| r.name.to_lowercase());
-    out
-}
-
-/// Install a plugin into other accounts by pointing them at the same installed copy.
-pub fn share_plugin(key: &str, targets: Option<&[String]>) -> SyncReport {
-    let mut rep = SyncReport::default();
-    let st = store::state();
-    let accs = claude_accounts(&st);
-    let Some(source) = accs.iter().find(|a| truthy(obj_at(&read_obj(&plugin_files(a).installed), "plugins").get(key))) else {
-        rep.errors.push(format!("No account has {key} installed."));
-        return rep;
-    };
-    let sf = plugin_files(source);
-    let entry = obj_at(&read_obj(&sf.installed), "plugins").get(key).cloned().unwrap_or(Json::Null);
-    let mk_name = key.split('@').nth(1).unwrap_or_default().to_string();
-    let market = read_obj(&sf.markets).get(&mk_name).cloned().filter(|m| !m.is_null());
-    let source_extra = obj_at(&read_obj(&sf.settings), "extraKnownMarketplaces").get(&mk_name).cloned().filter(|m| !m.is_null());
-    for a in &accs {
-        if a.id == source.id || targets.is_some_and(|t| !t.contains(&a.id)) {
-            continue;
-        }
-        let f = plugin_files(a);
-        let r: Result<(), String> = (|| {
-            fs::create_dir_all(f.installed.parent().unwrap()).map_err(|e| e.to_string())?;
-            let label = format!("plugins/{}", label_name(&a.name));
-            let mut inst = if f.installed.exists() { read_obj(&f.installed) } else { json!({ "version": 2, "plugins": {} }).as_object().unwrap().clone() };
-            let mut plugins = obj_at(&inst, "plugins");
-            if !truthy(plugins.get(key)) {
-                backup_file(&f.installed, &label);
-                plugins.insert(key.to_string(), entry.clone());
-                inst.insert("plugins".into(), Json::Object(plugins));
-                write_json_atomic(&f.installed, &inst)?;
-            }
-            if let (Some(m), false) = (&market, mk_name.is_empty()) {
-                let mut mk = read_obj(&f.markets);
-                if !truthy(mk.get(&mk_name)) {
-                    backup_file(&f.markets, &label);
-                    mk.insert(mk_name.clone(), m.clone());
-                    write_json_atomic(&f.markets, &mk)?;
-                }
-            }
-            let mut settings = read_obj(&f.settings);
-            let enabled = obj_at(&settings, "enabledPlugins");
-            let extra = obj_at(&settings, "extraKnownMarketplaces");
-            if enabled.get(key) != Some(&Json::Bool(true)) || (source_extra.is_some() && !truthy(extra.get(&mk_name))) {
-                backup_file(&f.settings, &label);
-                let mut enabled = enabled;
-                enabled.insert(key.to_string(), Json::Bool(true));
-                settings.insert("enabledPlugins".into(), Json::Object(enabled));
-                if let Some(se) = &source_extra {
-                    let mut extra = extra;
-                    extra.insert(mk_name.clone(), se.clone());
-                    settings.insert("extraKnownMarketplaces".into(), Json::Object(extra));
-                }
-                write_json_atomic(&f.settings, &settings)?;
-            }
-            Ok(())
-        })();
-        match r {
-            Ok(()) => rep.linked += 1,
-            Err(e) => rep.errors.push(format!("{}: {e}", a.name)),
-        }
-    }
-    rep
-}
-
-pub fn set_plugin_enabled(key: &str, account_id: &str, on: bool) -> Result<(), String> {
-    let Some(a) = store::account(account_id).filter(|a| config_dir(a).is_some()) else { return Ok(()) };
-    let f = plugin_files(&a);
-    let mut settings = read_obj(&f.settings);
-    backup_file(&f.settings, &format!("plugins/{}", label_name(&a.name)));
-    let mut enabled = obj_at(&settings, "enabledPlugins");
-    enabled.insert(key.to_string(), Json::Bool(on));
-    settings.insert("enabledPlugins".into(), Json::Object(enabled));
-    write_json_atomic(&f.settings, &settings)
 }
 
 /* ---------- env ---------- */

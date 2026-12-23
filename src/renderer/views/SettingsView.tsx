@@ -4,7 +4,10 @@ import { joinPath, OS } from '../platform';
 import { Field, PageHead, Toggle, Btn } from '../components/ui';
 import { THEMES } from '../themes';
 import { originOf, switchTheme } from '../themeSwitch';
-import { updateSettings, useStore } from '../store';
+import { isNewer, latestTag, openRelease } from '../components/UpdateCard';
+import { toast, updateSettings, useStore } from '../store';
+import { getVersion } from '@tauri-apps/api/app';
+import { useEffect, useState } from 'react';
 
 const TEXTURES: { id: TextureId; label: string; desc: string }[] = [
   { id: 'grain', label: 'Film grain', desc: 'Fine, irregular dots' },
@@ -16,6 +19,19 @@ const TEXTURES: { id: TextureId; label: string; desc: string }[] = [
 export function SettingsView() {
   const s = useStore((x) => x.settings);
   const root = useStore((x) => x.root);
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    getVersion().then(setVersion);
+  }, []);
+  const checkNow = async () => {
+    try {
+      const tag = await latestTag(true);
+      if (tag && isNewer(tag, version)) openRelease(tag);
+      else toast('You have the newest version.', 'ok');
+    } catch (e: any) {
+      toast(`Couldn't check for updates: ${e.message}`, 'error');
+    }
+  };
   return (
     <div className="page">
       <PageHead title="Settings" />
@@ -82,6 +98,18 @@ export function SettingsView() {
           </Field>
         </div>
         <Toggle on={s.restoreTabs} onChange={(v) => updateSettings({ restoreTabs: v })} label="Reopen my terminals when Euphoria starts" />
+      </section>
+      <section className="set-section">
+        <h3>Notifications</h3>
+        <Toggle on={s.notify} onChange={(v) => updateSettings({ notify: v })} label="Tell me when an agent finishes while Euphoria is in the background" />
+      </section>
+      <section className="set-section">
+        <h3>Updates</h3>
+        <Toggle on={!!s.updateCheck} onChange={(v) => updateSettings({ updateCheck: v })} label="Check GitHub once a day for new versions" />
+        <div className="row gap set-after">
+          <Btn kind="line" icon="refresh" onClick={checkNow}>Check now</Btn>
+          <span className="dim">Euphoria {version}</span>
+        </div>
       </section>
       <section className="set-section">
         <h3>Data</h3>

@@ -4,14 +4,60 @@ import { api } from '../api';
 import { Icon } from '../components/icons';
 import { TerminalPane, disposeTerm, focusTerm } from '../components/TerminalPane';
 import { AccMark, ShellLogo } from '../components/logos';
-import { Btn, Empty, Field, IconBtn, Modal } from '../components/ui';
-import { closeTab, getState, moveTab, openTab, renameTab, setActiveTab, setState, shortPath, updateSettings, useStore } from '../store';
+import { Btn, Confirm, Empty, Field, IconBtn, Modal } from '../components/ui';
+import { closeTab, getState, moveTab, openTab, renameTab, setActiveTab, setState, shortPath, toast, updateSettings, useStore } from '../store';
 
 function visibleTabs(ids: string[], active: string | undefined, layout: LayoutId) {
   const n = layout === 'grid' ? 4 : layout === 'split' ? 2 : 1;
   const idx = Math.max(0, ids.indexOf(active ?? ''));
   const page = Math.floor(idx / n);
   return ids.slice(page * n, page * n + n);
+}
+
+function closeNow(id: string) {
+  closeTab(id);
+  disposeTerm(id);
+}
+
+/** Close a tab, asking first when its agent is in the middle of something. */
+async function doClose(id: string) {
+  const busy = await api.busyTabs(id).catch(() => []);
+  if (busy.length) setState({ closeAsk: { tabId: id, busy } });
+  else closeNow(id);
+}
+
+/** "Still working" question for closing a tab or the app. */
+export function CloseDialog() {
+  const ask = useStore((s) => s.closeAsk);
+  const tabs = useStore((s) => s.tabs);
+  useEffect(() => {
+    // take the keyboard from the terminal: Esc typed there would interrupt the agent
+    if (ask) document.querySelector<HTMLElement>('.modal-foot .btn')?.focus();
+  }, [ask]);
+  if (!ask) return null;
+  const { tabId, busy } = ask;
+  const names = (known: boolean) => busy.filter((b) => b.known === known).map((b) => tabs.find((t) => t.id === b.tabId)?.title ?? 'A terminal').join(', ');
+  const working = names(true);
+  const unsure = names(false);
+  return (
+    <Confirm
+      title={tabId ? 'Close this terminal?' : 'Quit Euphoria?'}
+      danger
+      confirm={tabId ? 'Close anyway' : 'Quit anyway'}
+      body={
+        <>
+          {working && <p>Still working: <b>{working}</b>. Closing now stops the agent mid-task.</p>}
+          {unsure && <p>Might be working: <b>{unsure}</b>. This agent keeps no log Euphoria can check.</p>}
+        </>
+      }
+      onYes={() => (tabId ? closeNow(tabId) : api.quit().catch((e) => toast(e.message, 'error')))}
+      onClose={() => {
+        setState({ closeAsk: undefined });
+        const active = getState().activeTab;
+        if (active && getState().view === 'terminals') focusTerm(active);
+      }}
+    />
+  );
 }
 
 export const TerminalsView = memo(function TerminalsView({ visible }: { visible: boolean }) {
@@ -21,6 +67,7 @@ export const TerminalsView = memo(function TerminalsView({ visible }: { visible:
   const accounts = useStore((s) => s.accounts);
   const newTabOpen = useStore((s) => s.newTabOpen);
   const shell = useStore((s) => s.settings.shell);
+  const done = useStore((s) => s.doneTabs);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
 
@@ -29,6 +76,16 @@ export const TerminalsView = memo(function TerminalsView({ visible }: { visible:
   useEffect(() => {
     if (tabs.length && !tabs.some((t) => t.id === active)) setActiveTab(tabs[0].id);
   }, [tabs, active]);
+
+  // a finished tab keeps its mark until it's on screen in a focused window
+  useEffect(() => {
+    const seen = () => {
+      if (visible && document.hasFocus() && getState().doneTabs.some((id) => shown.includes(id))) setState((s) => ({ doneTabs: s.doneTabs.filter((id) => !shown.includes(id)) }));
+    };
+    seen();
+    window.addEventListener('focus', seen);
+    return () => window.removeEventListener('focus', seen);
+  }, [visible, shown, done]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -50,11 +107,6 @@ export const TerminalsView = memo(function TerminalsView({ visible }: { visible:
     window.addEventListener('keydown', k, true);
     return () => window.removeEventListener('keydown', k, true);
   }, [visible]);
-
-  const doClose = (id: string) => {
-    closeTab(id);
-    disposeTerm(id);
-  };
 
   return (
     <div className="terminals">
@@ -82,6 +134,7 @@ export const TerminalsView = memo(function TerminalsView({ visible }: { visible:
                 title={`${acc?.name ?? 'Shell'} · ${shortPath(t.cwd, getState().home)}`}
               >
                 {acc ? <AccMark agent={acc.agent} color={acc.color} size={14} /> : <ShellLogo shell={shell} size={14} />}
+                {done.includes(t.id) && <span className="done-dot" role="img" aria-label="Finished" title="Finished" />}
                 {renaming === t.id ? (
                   <input
                     className="tab-rename"

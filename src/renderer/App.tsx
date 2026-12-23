@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { OS } from './platform';
-import { api, on } from './api';
+import { api, on, type BusyTab } from './api';
 import { Icon, type IconName } from './components/icons';
 import { applyTermSettings, loadTermFont } from './components/TerminalPane';
 import { Texture } from './components/Texture';
+import { UpdateCard } from './components/UpdateCard';
 import { AccMark } from './components/logos';
 import { Toasts } from './components/ui';
 import logo from './assets/logo.png';
 import { applyTheme, THEMES } from './themes';
 import { nextTheme, originOf, switchTheme } from './themeSwitch';
 import type { ThemeId } from '../shared/types';
-import { applyBoot, go, isLive, refreshStatuses, reportToast, setState, updateSettings, useStore, type View } from './store';
+import { applyBoot, go, isLive, refreshStatuses, reportToast, setState, toast, updateSettings, useStore, type View } from './store';
 import { AgentsView, ImportModal } from './views/AgentsView';
 import { EnvView } from './views/EnvView';
-import { McpView, PluginsView, SkillsView } from './views/HubViews';
+import { McpView, SkillsView } from './views/HubViews';
 import { LibraryView } from './views/LibraryView';
+import { PluginsView } from './views/PluginsView';
 import { SettingsView } from './views/SettingsView';
-import { TerminalsView } from './views/TerminalsView';
+import { CloseDialog, TerminalsView } from './views/TerminalsView';
 import { WorkflowView } from './views/WorkflowView';
 
 const NAV: { id: View; label: string; icon: IconName; group?: string }[] = [
@@ -45,6 +47,7 @@ export function App() {
   const live = useStore((s) => s.summaries.filter(isLive).length);
   const tabs = useStore((s) => s.tabs);
   const activeTab = useStore((s) => s.activeTab);
+  const done = useStore((s) => s.doneTabs.length);
 
   useEffect(() => {
     // the terminal measures its font once, so have it ready before the first one opens
@@ -61,6 +64,11 @@ export function App() {
         setState((s) => ({ summaries: p.summaries, activity: p.activity, changedSessions: p.changed, wfVersion: s.wfVersion + 1 })),
       ),
       on('nav', (v: View) => go(v)),
+      on('app:confirmClose', (busy: BusyTab[]) => setState({ closeAsk: { busy } })),
+      on('agent:done', (tabId: string) => setState((s) => (s.doneTabs.includes(tabId) ? {} : { doneTabs: [...s.doneTabs, tabId] }))),
+      on('plugins:failed', (f: { plugin: string; account: string; error: string; removing: boolean }) =>
+        toast(`Couldn't ${f.removing ? 'remove' : 'install'} ${f.plugin} on ${f.account}: ${f.error}`, 'error'),
+      ),
       on('hub:report', (rep) => {
         if (rep.errors.length || rep.linked || rep.mcpWritten) reportToast(rep, 'Hub sync');
       }),
@@ -126,12 +134,13 @@ export function App() {
           lastGroup = n.group;
           return (
             <div key={n.id} className="nav-wrap">
-              {spacer && <div className="nav-spacer" />}
+              {spacer && <><div className="nav-spacer" /><UpdateCard /></>}
               {header && <div className="nav-group">{header}</div>}
               <div className={n.id === 'settings' ? 'nav-bottom' : 'nav-row'}>
                 <button className={`nav${view === n.id ? ' on' : ''}`} onClick={() => go(n.id)} title={n.label}>
                   <Icon name={n.icon} size={17} />
                   <span>{n.label}</span>
+                  {n.id === 'terminals' && done > 0 && <span className="done-dot" title={`${done} finished`} />}
                   {n.id === 'terminals' && tabs.length > 0 && <em>{tabs.length}</em>}
                   {n.id === 'agents' && <em>{accounts.length}</em>}
                   {n.id === 'workflow' && live > 0 && <span className="live-dot sm" />}
@@ -160,6 +169,7 @@ export function App() {
       </main>
 
       {!importedOnce && <ImportModal firstRun onClose={() => setState({ importedOnce: true })} />}
+      <CloseDialog />
       <Toasts />
     </div>
     </>

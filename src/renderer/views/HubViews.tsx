@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import type { HubMcp, HubSkill, LooseMcp, LooseSkill, PluginRow } from '../../shared/types';
+import type { HubMcp, HubSkill, LooseMcp, LooseSkill } from '../../shared/types';
 import { api } from '../api';
 import { joinPath } from '../platform';
 import { Icon } from '../components/icons';
@@ -14,9 +14,6 @@ const STATUS_LABEL: Record<string, string> = {
   missing: 'not linked yet (press Sync)',
   off: 'turned off for this account',
   conflict: 'has a different version',
-  enabled: 'enabled',
-  installed: 'installed, disabled',
-  none: 'not installed',
 };
 
 function AccountChips({ status, onToggle }: { status: Record<string, string>; onToggle?: (accountId: string, currentlyOn: boolean) => void }) {
@@ -272,103 +269,6 @@ function NewSkill({ onClose, onDone }: { onClose: () => void; onDone: () => void
         <textarea className="input mono" rows={10} value={body} onChange={(e) => setBody(e.target.value)} spellCheck={false} />
       </Field>
     </Modal>
-  );
-}
-
-/* ================= Plugins ================= */
-
-export function PluginsView() {
-  const allAccounts = useStore((s) => s.accounts);
-  const accounts = useMemo(() => allAccounts.filter((a) => a.agent === 'claude' || a.agent === 'openrouter'), [allAccounts]);
-  const [rows, setRows] = useState<PluginRow[]>([]);
-  const [query, setQ] = useState('');
-  const q = useDeferredValue(query);
-  const load = useCallback(async () => setRows(await api.plugins()), []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  const shown = rows.filter((r) => !q || r.key.toLowerCase().includes(q.toLowerCase()));
-
-  return (
-    <div className="page">
-      <PageHead title="Plugins" sub="Claude Code plugins across accounts. Share points other accounts at the same installed copy, so nothing downloads twice.">
-        <Btn kind="line" icon="refresh" onClick={load}>Refresh</Btn>
-      </PageHead>
-      <div className="toolbar">
-        <div className="search">
-          <Icon name="search" size={13} />
-          <input placeholder="Search plugins" value={query} onChange={(e) => setQ(e.target.value)} />
-        </div>
-      </div>
-      {rows.length === 0 ? (
-        <Empty icon="puzzle" title="No plugins installed">
-          <p>Install one in any Claude account with <code>/plugin</code>, then share it from here.</p>
-        </Empty>
-      ) : (
-        <div className="matrix-wrap">
-          <table className="matrix">
-            <thead>
-              <tr>
-                <th>Plugin</th>
-                {accounts.map((a) => (
-                  <th key={a.id}><span className="th-acc"><AccMark agent={a.agent} color={a.color} size={13} /> {a.name}</span></th>
-                ))}
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((r) => {
-                const missing = accounts.filter((a) => r.accounts[a.id] === 'none').length;
-                const anyInstalled = accounts.some((a) => r.accounts[a.id] !== 'none');
-                return (
-                  <tr key={r.key}>
-                    <td>
-                      <div className="pl-name">{r.name}</div>
-                      <div className="pl-meta">{r.marketplace}{r.version ? ` · v${r.version}` : ''}</div>
-                    </td>
-                    {accounts.map((a) => {
-                      const st = r.accounts[a.id] ?? 'none';
-                      return (
-                        <td key={a.id}>
-                          <button
-                            className={`cell cell-${st}`}
-                            title={`${a.name}: ${STATUS_LABEL[st]}${st !== 'none' ? ' · click to ' + (st === 'enabled' ? 'disable' : 'enable') : ''}`}
-                            disabled={st === 'none'}
-                            onClick={async () => {
-                              await api.pluginEnabled(r.key, a.id, st !== 'enabled');
-                              load();
-                            }}
-                          >
-                            {st === 'enabled' ? <Icon name="check" size={13} /> : st === 'installed' ? <Icon name="power" size={12} /> : '–'}
-                          </button>
-                        </td>
-                      );
-                    })}
-                    <td className="right">
-                      {missing > 0 && anyInstalled && (
-                        <Btn
-                          small
-                          kind="line"
-                          icon="layers"
-                          onClick={async () => {
-                            const rep = await api.sharePlugin(r.key);
-                            reportToast(rep, `Shared ${r.name}`);
-                            load();
-                          }}
-                        >
-                          Share to {missing}
-                        </Btn>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <p className="hint small">Running CLIs pick up plugin changes the next time they start.</p>
-        </div>
-      )}
-    </div>
   );
 }
 

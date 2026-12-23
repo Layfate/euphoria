@@ -1,8 +1,8 @@
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
-  Account, AccountStatus, ActivityEvent, AgentKind, EuphoriaState, HubMcp, HubSkill, LibCollection, LibItem, Library,
-  EnvVar, EnvVarInput, LooseMcp, LooseSkill, PluginRow, Settings, SyncReport, TabState, WfSession, WfSessionSummary,
+  Account, AccountStatus, AccountUsage, ActivityEvent, AgentKind, EuphoriaState, HubMcp, HubSkill, LibCollection, LibItem, Library,
+  EnvVar, EnvVarInput, LooseMcp, LooseSkill, PastSession, PluginRow, Settings, SyncReport, TabState, WfSession, WfSessionSummary,
 } from '../shared/types';
 
 /* Events raised on this side (terminal output arrives on a per-terminal channel). */
@@ -21,6 +21,14 @@ export interface Boot {
 }
 export interface OrganizeItem { id: string; name: string; agent: AgentKind; from: string; to: string; blocked?: string }
 export interface PtyInfo { tabId: string; accountId: string | null; cwd: string; startedAt: number; pid: number }
+
+export interface PluginPreview {
+  marketplace: string; source: string; gitRef: string | null;
+  plugins: { key: string; name: string; description: string; shared: boolean }[];
+}
+
+/** An agent terminal that closing would interrupt; `known` is false when there's no session log to tell from. */
+export interface BusyTab { tabId: string; known: boolean }
 
 export const api = {
   boot: () => i<Boot>('state:get'),
@@ -43,7 +51,7 @@ export const api = {
   saveTabs: (tabs: TabState[], active?: string) => i('tabs:save', tabs, active),
   addRecent: (dir: string) => i<string[]>('recent:add', dir),
 
-  spawn: (o: { tabId: string; accountId: string | null; cwd: string; cols: number; rows: number; resume?: boolean }) => {
+  spawn: (o: { tabId: string; accountId: string | null; cwd: string; cols: number; rows: number; resume?: boolean; session?: string }) => {
     const ch = new Channel<ArrayBuffer | { exit: number }>();
     ch.onmessage = (m) => {
       if (m instanceof ArrayBuffer) fire('pty:data', o.tabId, new Uint8Array(m));
@@ -54,6 +62,8 @@ export const api = {
   write: (id: string, d: string) => void invoke('pty_write', { id, data: d }).catch(() => {}),
   resize: (id: string, c: number, r: number) => void invoke('pty_resize', { id, cols: c, rows: r }).catch(() => {}),
   kill: (id: string) => i('pty:kill', id),
+  busyTabs: (id?: string) => i<BusyTab[]>('pty:busy', id),
+  quit: () => i('app:quit'),
 
   pickDir: (start?: string) => i<string | null>('dialog:pickDir', start),
   pickImages: () => i<string[]>('dialog:pickImages'),
@@ -71,9 +81,13 @@ export const api = {
   putMcp: (name: string, cfg: object, old?: string) => i<SyncReport>('hub:putMcp', name, cfg, old),
   deleteMcp: (name: string) => i<SyncReport>('hub:deleteMcp', name),
   mcpMeta: (name: string, patch: object) => i<SyncReport>('hub:mcpMeta', name, patch),
-  plugins: () => i<PluginRow[]>('hub:plugins'),
-  sharePlugin: (key: string, targets?: string[]) => i<SyncReport>('hub:sharePlugin', key, targets),
-  pluginEnabled: (key: string, acc: string, on: boolean) => i('hub:pluginEnabled', key, acc, on),
+  plugins: () => i<PluginRow[]>('plugins:list'),
+  previewPlugins: (source: string) => i<PluginPreview>('plugins:preview', source),
+  addPlugins: (source: string, gitRef: string | null, keys: string[]) => i('plugins:add', source, gitRef, keys),
+  sharePlugin: (key: string) => i('plugins:share', key),
+  setPlugin: (key: string, acc: string, on: boolean) => i('plugins:set', key, acc, on),
+  retryPlugin: (key: string) => i('plugins:retry', key),
+  removePlugin: (key: string) => i('plugins:remove', key),
   getEnv: () => i<string>('hub:env:get'),
   setEnv: (t: string) => i<string[]>('hub:env:set', t),
   envList: () => i<{ vars: EnvVar[]; plaintextSecrets: string[]; secureStorage: boolean }>('env:list'),
@@ -88,6 +102,8 @@ export const api = {
   wfSummaries: () => i<WfSessionSummary[]>('wf:summaries'),
   wfSession: (key: string) => i<WfSession | null>('wf:session', key),
   wfActivity: () => i<ActivityEvent[]>('wf:activity'),
+  history: (query: string, account?: string) => i<{ sessions: PastSession[]; total: number; indexing: boolean }>('history:list', query, account),
+  usage: () => i<{ accounts: Record<string, AccountUsage>; indexing: boolean }>('history:usage'),
 
 
   library: () => i<Library>('lib:get'),

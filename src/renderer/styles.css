@@ -293,7 +293,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 14px; height: 14px;
 .acc-share { margin-left: auto; display: flex; gap: 4px; }
 .acc-share span { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--faint); text-decoration: line-through; }
 .acc-share span.on { color: var(--ok); text-decoration: none; border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
-.acc-actions { display: flex; align-items: center; gap: 6px; }
+.acc-actions { display: flex; align-items: center; gap: 6px; margin-top: auto; }
 .agent-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
 .agent-tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 6px; border-radius: 10px; border: 1px solid var(--line); font-weight: 500; font-size: 12.5px; }
 .agent-tile:hover { background: var(--hover); }
@@ -638,3 +638,48 @@ html.theme-fading, html.theme-fading * { transition: background-color 0.4s ease,
 
 /* macOS: the native traffic lights sit over the left of the title bar */
 :root[data-os='mac'] .titlebar { padding-left: 84px; }
+
+/* ============ plugins ============ */
+.pl-from { margin: 3px 0 8px; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.acc-chip.pl-installed, .acc-chip.pl-partial { color: var(--text); border-color: color-mix(in srgb, var(--acc) 45%, transparent); background: color-mix(in srgb, var(--acc) 9%, transparent); }
+.acc-chip.pl-waiting, .acc-chip.pl-none { border-style: dashed; }
+.acc-chip.pl-failed { color: var(--text); border-color: color-mix(in srgb, var(--fail) 45%, transparent); }
+.acc-chip.pl-failed svg { color: var(--fail); }
+.acc-chip.pl-partial svg { color: var(--run); }
+.acc-chip.pl-off, .acc-chip.pl-disabled { color: var(--faint); text-decoration: line-through; }
+.acc-chip .live-dot.sm { margin-left: 0; }
+.pl-tag { color: var(--dim); }
+.pl-note { margin: 8px 0 0; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.pl-note.c-fail { color: var(--fail); }
+.pl-pick { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.pl-option { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 6px; }
+.pl-option:hover { background: var(--hover); }
+.pl-option input { margin-top: 3px; }
+.pl-option.off { color: var(--faint); }
+.pl-option b { margin-right: 8px; font-size: 12.5px; }
+.pl-about { display: block; margin-top: 2px; font-size: 12px; color: var(--dim); }
+
+/* ============ usage ============ */
+.use-bars { display: flex; height: 38px; border-bottom: 1px solid var(--line); }
+.use-col { flex: 1; display: flex; align-items: flex-end; padding: 0 1px; }
+.use-col span { width: 100%; max-width: 20px; margin: 0 auto; border-radius: 3px 3px 0 0; background: var(--accent); opacity: 0.75; }
+.use-col.on span { opacity: 1; }
+.use-cap { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.use-cap b { font-weight: 600; color: var(--text); }
+.limits { display: flex; flex-direction: column; gap: 5px; }
+.limit { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 9px; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.limit > span:first-child { display: inline-flex; align-items: center; gap: 4px; min-width: 78px; }
+.limit b { font-weight: 600; color: var(--text); }
+.limit-bar { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.limit-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.limit.high svg { color: var(--fail); }
+.limit.high .limit-bar i { background: var(--fail); }
+
+/* ============ finished tabs, history, updates ============ */
+.done-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; display: inline-block; }
+.nav .done-dot { flex: none; }
+.seg.wf-range { display: flex; }
+.seg.wf-range button { flex: 1; padding: 5px 8px; }
+.up-card { margin: 0 2px 8px; padding: 10px 11px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--panel-solid); font-size: 12px; color: var(--text); }
+.up-card p { margin: 0 0 8px; }
+.set-after { margin: 12px 0 0; }

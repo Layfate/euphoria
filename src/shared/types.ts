@@ -19,6 +19,7 @@ export interface Account {
   model?: string;
   shareSkills: boolean;
   shareMcp: boolean;
+  sharePlugins: boolean;
   createdAt: number;
 }
 
@@ -60,6 +61,10 @@ export interface Settings {
   envRedact: boolean;
   /** Also give Global secrets to plain shell tabs (agents always get them) */
   envShellSecrets: boolean;
+  /** Desktop notification when an agent finishes while Euphoria is in the background */
+  notify: boolean;
+  /** Ask GitHub for new versions; null until the user has answered */
+  updateCheck?: boolean | null;
 }
 
 export interface SecretVarMeta {
@@ -155,12 +160,38 @@ export interface LooseMcp {
   same: boolean;
 }
 
+export type PluginStateId = 'installed' | 'partial' | 'disabled' | 'own' | 'waiting' | 'installing' | 'removing' | 'failed' | 'off' | 'none';
+
 export interface PluginRow {
   key: string; // name@marketplace
   name: string;
   marketplace: string;
+  source: string;
   version?: string;
-  accounts: Record<string, 'enabled' | 'installed' | 'none'>;
+  /** chosen for every account */
+  shared: boolean;
+  accounts: Record<string, { state: PluginStateId; note?: string }>;
+}
+
+/** An older session, from the history index. */
+export interface PastSession {
+  key: string;
+  sessionId: string;
+  accountId: string;
+  agent: AgentKind;
+  cwd: string;
+  title: string;
+  start: number;
+  updated: number;
+  prompts: number;
+  tokens: number;
+}
+
+export interface AccountUsage {
+  /** oldest first; the last one is today */
+  days: { day: string; tokens: number }[];
+  limits: { usedPercent: number; windowMinutes: number; resetsAt: number }[];
+  limitsAt: number | null;
 }
 
 export interface SyncReport {

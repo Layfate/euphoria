@@ -1,7 +1,7 @@
 {
   "name": "euphoria",
   "productName": "Euphoria",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A unified desktop workspace for AI coding agents: accounts side by side, shared skills, MCP servers, plugins and secrets, and a live workflow graph.",
   "license": "MIT",
   "private": true,

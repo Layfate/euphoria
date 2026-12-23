@@ -233,6 +233,11 @@ fn split_lines(text: &str) -> Vec<&str> {
 
 /// Parse every [mcp_servers.<name>] (and its sub-tables) in a config.toml.
 pub fn read_mcp_servers(text: &str, skip_managed: bool) -> JsonMap {
+    read_tables(text, "mcp_servers", skip_managed)
+}
+
+/// Every [<root>.<name>] table (and its sub-tables), by name.
+pub fn read_tables(text: &str, root: &str, skip_managed: bool) -> JsonMap {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[([^\[\]]+)\]\s*(#.*)?$").unwrap());
     let mut out = JsonMap::new();
     let lines = split_lines(text);
@@ -259,7 +264,7 @@ pub fn read_mcp_servers(text: &str, skip_managed: bool) -> JsonMap {
         }
         if let Some(h) = HEADER.captures(t) {
             let parts = split_header(&h[1]);
-            table = (parts[0] == "mcp_servers" && parts.len() >= 2).then_some(parts);
+            table = (parts[0] == root && parts.len() >= 2).then_some(parts);
             if let Some(tb) = &table {
                 out.entry(tb[1].clone()).or_insert_with(|| Json::Object(JsonMap::new()));
             }
@@ -293,6 +298,39 @@ pub fn read_mcp_servers(text: &str, skip_managed: bool) -> JsonMap {
         }
     }
     out
+}
+
+/// Set `enabled` in the existing table [<root>.<name>], leaving the rest of the file as it is.
+/// None when there is no such table.
+pub fn set_enabled(text: &str, root: &str, name: &str, on: bool) -> Option<String> {
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let line = format!("enabled = {on}{eol}");
+    let mut out = String::with_capacity(text.len() + line.len());
+    let (mut inside, mut found, mut written) = (false, false, false);
+    for l in text.split_inclusive('\n') {
+        let t = l.trim();
+        if t.starts_with('[') {
+            if inside && !written {
+                out.push_str(&line);
+                written = true;
+            }
+            inside = t.strip_prefix('[').and_then(|x| x.split_once(']')).is_some_and(|(h, _)| split_header(h) == [root, name]);
+            found |= inside;
+            out.push_str(l);
+            // straight after the header, so a comment or blank line further down stays where it is
+            if inside && !written {
+                out.push_str(if l.ends_with('\n') { "" } else { eol });
+                out.push_str(&line);
+                written = true;
+            }
+            continue;
+        }
+        if inside && t.split('=').next().is_some_and(|k| k.trim() == "enabled") {
+            continue;
+        }
+        out.push_str(l);
+    }
+    found.then_some(out)
 }
 
 /// Names of [mcp_servers.X] tables defined OUTSIDE the managed block.
@@ -403,8 +441,29 @@ fn trim_end_newlines(s: &str) -> &str {
     s.trim_end_matches(['\r', '\n'])
 }
 
+/// Tables inside the managed block that Euphoria didn't write. Codex adds its own settings (plugins,
+/// trusted projects) at the end of the file but *before* a trailing comment, so they land in front of
+/// our end marker, and replacing the block would delete them.
+fn foreign_tables(inner: &str, ours: &HashSet<String>) -> String {
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\[\[?([^\[\]]+)\]\]?\s*(#.*)?$").unwrap());
+    let mut keep = false;
+    let mut out = String::new();
+    for line in inner.split_inclusive('\n') {
+        if let Some(h) = HEADER.captures(line.trim_end_matches(['\r', '\n'])) {
+            let parts = split_header(&h[1]);
+            keep = !(parts[0] == "mcp_servers" && parts.get(1).is_some_and(|n| ours.contains(n)));
+        }
+        if keep {
+            out.push_str(line);
+        }
+    }
+    out.trim_matches(['\r', '\n']).to_string()
+}
+
 /// Replace (or append / remove) the managed block, leaving everything else byte-identical.
-pub fn replace_block(text: &str, block: &str) -> String {
+/// `written`: the servers Euphoria put in the current block. Anything else found in there isn't
+/// ours, and moves below the block.
+pub fn replace_block(text: &str, block: &str, written: &[String]) -> String {
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let b = block.replace('\n', eol);
     let s = text.find(BLOCK_START);
@@ -412,13 +471,20 @@ pub fn replace_block(text: &str, block: &str) -> String {
     if let (Some(s), Some(e)) = (s, e) {
         if e > s {
             let before = &text[..s];
-            let after = &text[e + BLOCK_END.len()..];
+            let mut ours: HashSet<String> = read_mcp_servers(block, false).keys().cloned().collect();
+            ours.extend(written.iter().cloned());
+            let foreign = foreign_tables(&text[s + BLOCK_START.len()..e], &ours);
+            let rest = &text[e + BLOCK_END.len()..];
+            let after = if foreign.is_empty() { rest.to_string() } else { format!("{eol}{eol}{foreign}{eol}{rest}") };
             if b.is_empty() {
                 let mut before = trim_end_newlines(before).to_string();
                 if before.len() != text[..s].len() {
                     before.push_str(eol);
                 }
                 let after = after.trim_start_matches(['\r', '\n']);
+                if !before.is_empty() && !after.is_empty() && !foreign.is_empty() {
+                    before.push_str(eol);
+                }
                 return before + after;
             }
             return format!("{before}{b}{after}");
@@ -483,17 +549,55 @@ args = [
         servers.insert("supabase".into(), claude_to_codex(&json!({ "type": "http", "url": "https://mcp.supabase.com/mcp" })).unwrap());
         servers.insert("x".into(), claude_to_codex(&json!({ "command": "npx", "args": ["-y", "x"], "env": { "A": "1" } })).unwrap());
         let block = render_block(&servers);
-        let once = replace_block(CFG, &block);
+        let once = replace_block(CFG, &block, &[]);
         assert!(once.starts_with(CFG));
-        assert_eq!(replace_block(&once, &block), once);
+        assert_eq!(replace_block(&once, &block, &[]), once);
         let all = read_mcp_servers(&once, false);
         assert_eq!(all["x"], json!({ "command": "npx", "args": ["-y", "x"], "env": { "A": "1" } }));
         let mut names: Vec<_> = user_mcp_names(&once).into_iter().collect();
         names.sort();
         assert_eq!(names, ["blender", "multi", "my server"]);
-        let removed = replace_block(&once, "");
+        let removed = replace_block(&once, "", &["supabase".into(), "x".into()]);
         assert!(!removed.contains(BLOCK_START));
         assert_eq!(removed.trim_end(), CFG.trim_end());
+    }
+
+    #[test]
+    fn enabled_flag_is_changed_in_place() {
+        let t = "a = 1\n\n[plugins.\"x@m\"]\nenabled = true\n\n# note\n[plugins.\"y@m\"]\n";
+        let off = set_enabled(t, "plugins", "x@m", false).unwrap();
+        assert_eq!(off, t.replace("true", "false"));
+        assert_eq!(set_enabled(&off, "plugins", "x@m", true).unwrap(), t);
+        let y = set_enabled(t, "plugins", "y@m", false).unwrap();
+        assert_eq!(read_tables(&y, "plugins", false), *json!({ "x@m": { "enabled": true }, "y@m": { "enabled": false } }).as_object().unwrap());
+        assert_eq!(set_enabled(t, "plugins", "z@m", true), None);
+        assert_eq!(set_enabled("[plugins.\"x@m\"]", "plugins", "x@m", false).unwrap(), "[plugins.\"x@m\"]\nenabled = false\n");
+    }
+
+    /// What `codex plugin add` really leaves behind: its tables end up before our end marker.
+    #[test]
+    fn tables_codex_adds_inside_the_block_survive() {
+        for eol in ["\n", "\r\n"] {
+            let mut s = JsonMap::new();
+            s.insert("a".into(), json!({ "command": "b" }));
+            let block = render_block(&s);
+            let start = replace_block(&"model = \"x\"\n".replace('\n', eol), &block, &[]);
+            let theirs = "[plugins.\"demo@market\"]\nenabled = true\n\n[projects.'c:\\x']\ntrust_level = \"trusted\"\n\n[mcp_servers.mine]\ncommand = \"m\"\n".replace('\n', eol);
+            let messy = start.replace(BLOCK_END, &format!("{theirs}{BLOCK_END}"));
+            let written = ["a".to_string()];
+            let fixed = replace_block(&messy, &block, &written);
+            for part in ["[plugins.\"demo@market\"]", "[projects.'c:\\x']", "[mcp_servers.mine]"] {
+                assert_eq!(fixed.matches(part).count(), 1, "{part} kept once");
+                assert!(fixed.find(part) > fixed.find(BLOCK_END), "{part} moved out of the block");
+            }
+            assert_eq!(fixed.matches("[mcp_servers.a]").count(), 1);
+            assert_eq!(user_mcp_names(&fixed), HashSet::from(["mine".to_string()]));
+            assert_eq!(replace_block(&fixed, &block, &written), fixed, "and it stays put");
+            // the last shared server goes away: the block goes, their tables stay
+            let gone = replace_block(&messy, "", &written);
+            assert!(!gone.contains(BLOCK_START) && !gone.contains("[mcp_servers.a]") && gone.contains("[plugins.\"demo@market\"]"));
+            assert_eq!(gone.contains("\r\n"), eol == "\r\n");
+        }
     }
 
     #[test]
@@ -501,7 +605,7 @@ args = [
         let crlf = CFG.replace('\n', "\r\n");
         let mut s = JsonMap::new();
         s.insert("a".into(), json!({ "command": "a" }));
-        let out = replace_block(&crlf, &render_block(&s));
+        let out = replace_block(&crlf, &render_block(&s), &[]);
         let bytes = out.as_bytes();
         assert!(!(1..bytes.len()).any(|i| bytes[i] == b'\n' && bytes[i - 1] != b'\r'));
     }

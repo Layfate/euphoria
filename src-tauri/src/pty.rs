@@ -64,12 +64,19 @@ pub fn pick_shell(setting: &str) -> String {
     std::env::var("SHELL").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() })
 }
 
-fn resume_flag(a: &Account) -> &'static str {
-    match a.agent.as_str() {
-        "claude" | "openrouter" => " --continue",
-        "codex" => " resume --last",
-        _ => "",
+/// What to add to the CLI's command line to go on with the last session, or with session `id`.
+fn resume_args(agent: &str, id: Option<&str>) -> Result<String, String> {
+    // it goes into a shell command
+    if id.is_some_and(|i| i.len() < 8 || i.len() > 80 || !i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || i.starts_with('-')) {
+        return Err("This session can't be resumed.".into());
     }
+    Ok(match (agent, id) {
+        ("claude" | "openrouter", None) => " --continue".into(),
+        ("claude" | "openrouter", Some(i)) => format!(" --resume {i}"),
+        ("codex", None) => " resume --last".into(),
+        ("codex", Some(i)) => format!(" resume {i}"),
+        _ => String::new(),
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -85,16 +92,23 @@ pub struct SpawnOpts {
     pub rows: f64,
     #[serde(default)]
     pub resume: bool,
+    /// Resume this session instead of the last one.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 pub fn spawn_tab(opts: SpawnOpts, out: Channel<InvokeResponseBody>) -> Result<PtyInfo, String> {
     kill_tab(&opts.tab_id);
     let st = store::state();
     let acc = opts.account_id.as_ref().and_then(|id| st.accounts.iter().find(|a| &a.id == id)).cloned();
+    if opts.session.is_some() && !Path::new(&opts.cwd).is_dir() {
+        // the CLIs only find a session from the folder it was started in
+        return Err(format!("This session's folder is gone: {}", opts.cwd));
+    }
     let cwd = if !opts.cwd.is_empty() && Path::new(&opts.cwd).is_dir() { opts.cwd.clone() } else { store::s(&P.home) };
     let mut cmd = command_for(acc.as_ref());
-    if let (Some(a), false, true) = (&acc, cmd.is_empty(), opts.resume) {
-        cmd += resume_flag(a);
+    if let (Some(a), false, true) = (&acc, cmd.is_empty(), opts.resume || opts.session.is_some()) {
+        cmd += &resume_args(&a.agent, opts.session.as_deref())?;
     }
     let shell = pick_shell(&st.settings.shell);
     let size = PtySize { rows: (opts.rows as u16).max(5), cols: (opts.cols as u16).max(20), pixel_width: 0, pixel_height: 0 };
@@ -212,4 +226,20 @@ pub fn kill_all() {
 
 pub fn live_tabs() -> Vec<PtyInfo> {
     PROCS.lock().unwrap().values().map(|p| p.info.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resuming_only_takes_plain_session_ids() {
+        let id = "0199a7c2-1f2e-7000-8000-abcdefabcdef";
+        assert_eq!(resume_args("claude", None).unwrap(), " --continue");
+        assert_eq!(resume_args("claude", Some(id)).unwrap(), format!(" --resume {id}"));
+        assert_eq!(resume_args("codex", Some(id)).unwrap(), format!(" resume {id}"));
+        for bad in ["", "short", "12345678; rm -rf /", "--dangerously", "12345678 $(x)", "12345678`x`", "12345678\nx"] {
+            assert!(resume_args("claude", Some(bad)).is_err(), "{bad}");
+        }
+    }
 }

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { Account, AgentKind } from '../../shared/types';
-import { api, type Detected, type OrganizeItem } from '../api';
+import type { Account, AccountUsage, AgentKind } from '../../shared/types';
+import { api, on, type Detected, type OrganizeItem } from '../api';
 import { SECURE_STORE, SEP } from '../platform';
 import { Icon } from '../components/icons';
 import { AgentLogo } from '../components/logos';
+import { Limits, UsageBars } from '../components/Usage';
 import { AccDot, Btn, Confirm, Field, Modal, PageHead, Toggle } from '../components/ui';
 import { fmtTokens, getState, openTab, refreshStatuses, reloadAccounts, setState, shortPath, toast, useStore } from '../store';
 
@@ -30,7 +31,19 @@ export function AgentsView() {
   const [removing, setRemoving] = useState<Account | null>(null);
   const [plan, setPlan] = useState<{ root: string; items: OrganizeItem[] } | null>(null);
   const [organizing, setOrganizing] = useState(false);
+  const [usage, setUsage] = useState<Record<string, AccountUsage>>({});
   const movable = plan?.items.filter((x) => !x.blocked) ?? [];
+
+  useEffect(() => {
+    const load = () => api.usage().then((u) => setUsage(u.accounts)).catch(() => {});
+    load();
+    const t = setInterval(load, 60_000);
+    const off = on('history:changed', load);
+    return () => {
+      clearInterval(t);
+      off();
+    };
+  }, [accounts]);
 
   useEffect(() => {
     api.organizePlan().then(setPlan);
@@ -103,8 +116,11 @@ export function AgentsView() {
                 <div className="acc-share">
                   <span className={a.shareSkills ? 'on' : ''}>skills</span>
                   <span className={a.shareMcp ? 'on' : ''}>mcp</span>
+                  <span className={a.sharePlugins ? 'on' : ''}>plugins</span>
                 </div>
               </div>
+              {usage[a.id] && <UsageBars usage={usage[a.id]} today={st?.tokensToday ?? 0} />}
+              {usage[a.id] && <Limits usage={usage[a.id]} />}
               <div className="acc-actions">
                 <Btn kind="primary" small icon="terminal" onClick={() => setState({ newTabOpen: true, newTabAccount: a.id, view: 'terminals' })}>
                   Open CLI
@@ -278,7 +294,7 @@ function EditAccountModal({ account, onClose }: { account: Account; onClose: () 
       if (m) env[m[1]] = m[2];
     }
     try {
-      await api.updateAccount(a.id, { name: a.name, color: a.color, command: a.command || undefined, model: a.model || undefined, env, shareSkills: a.shareSkills, shareMcp: a.shareMcp });
+      await api.updateAccount(a.id, { name: a.name, color: a.color, command: a.command || undefined, model: a.model || undefined, env, shareSkills: a.shareSkills, shareMcp: a.shareMcp, sharePlugins: a.sharePlugins });
       if (key.trim()) await api.setKey(a.id, key.trim());
       await reloadAccounts();
       toast('Saved', 'ok');
@@ -314,6 +330,7 @@ function EditAccountModal({ account, onClose }: { account: Account; onClose: () 
       <div className="row gap">
         <Toggle on={a.shareSkills} onChange={(v) => setA({ ...a, shareSkills: v })} label="Use Hub skills" />
         <Toggle on={a.shareMcp} onChange={(v) => setA({ ...a, shareMcp: v })} label="Use Hub MCP servers" />
+        <Toggle on={a.sharePlugins} onChange={(v) => setA({ ...a, sharePlugins: v })} label="Use Hub plugins" />
       </div>
       <Field label="Extra environment (this account only)" hint="KEY=value per line. Added on top of the Hub .env.">
         <textarea className="input mono" rows={4} value={envText} onChange={(e) => setEnvText(e.target.value)} spellCheck={false} />

@@ -1,6 +1,6 @@
 import { useRef, useSyncExternalStore } from 'react';
 import type { Account, AccountStatus, ActivityEvent, AgentKind, Settings, SyncReport, TabState, WfSessionSummary } from '../shared/types';
-import { api, type AgentDef, type Boot } from './api';
+import { api, type AgentDef, type Boot, type BusyTab } from './api';
 import { DEFAULT_SHELL, SEP } from './platform';
 
 export type View = 'terminals' | 'agents' | 'workflow' | 'skills' | 'plugins' | 'mcp' | 'env' | 'library' | 'settings';
@@ -32,9 +32,13 @@ export interface AppState {
   focusSession?: string;
   tabStarted: Record<string, number>;
   exited: Record<string, boolean>;
+  /** Tabs whose agent finished while nobody was looking at them. */
+  doneTabs: string[];
   toasts: Toast[];
   newTabOpen: boolean;
   newTabAccount?: string | null;
+  /** Waiting for a yes before closing one tab, or the whole app when there's no tabId. */
+  closeAsk?: { tabId?: string; busy: BusyTab[] };
   wfVersion: number;
   changedSessions: string[];
 }
@@ -49,7 +53,7 @@ let state: AppState = {
   secureStorage: true,
   importedOnce: true,
   accounts: [],
-  settings: { theme: 'dark', texture: 'grain', grain: 0.35, shell: DEFAULT_SHELL, restoreTabs: true, layout: 'single', fontSize: 13, envMask: true, envAutoHide: true, envRedact: true, envShellSecrets: false },
+  settings: { theme: 'dark', texture: 'grain', grain: 0.35, shell: DEFAULT_SHELL, restoreTabs: true, layout: 'single', fontSize: 13, envMask: true, envAutoHide: true, envRedact: true, envShellSecrets: false, notify: true },
   tabs: [],
   recentDirs: [],
   statuses: {},
@@ -58,6 +62,7 @@ let state: AppState = {
   view: 'terminals',
   tabStarted: {},
   exited: {},
+  doneTabs: [],
   toasts: [],
   newTabOpen: false,
   wfVersion: 0,
@@ -154,7 +159,8 @@ function persistTabs() {
 
 const newTabId = () => 't' + Math.random().toString(36).slice(2, 9);
 
-export function openTab(accountId: string | null, cwd: string, resume = false) {
+/** `resume`: true for the account's last session in that folder, or the id of one session. */
+export function openTab(accountId: string | null, cwd: string, resume: boolean | string = false) {
   const s = getState();
   const acc = s.accounts.find((a) => a.id === accountId);
   const n = s.tabs.filter((t) => t.accountId === accountId).length + 1;
@@ -164,14 +170,14 @@ export function openTab(accountId: string | null, cwd: string, resume = false) {
     cwd,
     title: `${acc ? acc.name : 'Shell'}${n > 1 ? ` ${n}` : ''}`,
   };
-  if (resume) pendingResume.add(tab.id);
+  if (resume) pendingResume.set(tab.id, resume);
   setState({ tabs: [...s.tabs, tab], activeTab: tab.id, view: 'terminals', newTabOpen: false });
   persistTabs();
   api.addRecent(cwd).then((r) => setState({ recentDirs: r }));
 }
 
-/** tabs that should start with --continue / resume --last */
-export const pendingResume = new Set<string>();
+/** tabs that should start by resuming a session */
+export const pendingResume = new Map<string, boolean | string>();
 
 export function closeTab(id: string) {
   api.kill(id);
@@ -180,7 +186,7 @@ export function closeTab(id: string) {
     const tabs = s.tabs.filter((t) => t.id !== id);
     let activeTab = s.activeTab;
     if (activeTab === id) activeTab = tabs[Math.max(0, idx - 1)]?.id;
-    return { tabs, activeTab };
+    return { tabs, activeTab, doneTabs: s.doneTabs.filter((t) => t !== id) };
   });
   persistTabs();
 }

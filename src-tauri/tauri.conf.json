@@ -16,7 +16,7 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "connect-src": "'self' ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost https://api.github.com",
         "img-src": "'self' data: blob: https: eu-asset: http://eu-asset.localhost",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",

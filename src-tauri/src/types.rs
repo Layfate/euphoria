@@ -34,6 +34,8 @@ pub struct Account {
     pub share_skills: bool,
     #[serde(default = "yes")]
     pub share_mcp: bool,
+    #[serde(default = "yes")]
+    pub share_plugins: bool,
     #[serde(default)]
     pub created_at: i64,
 }
@@ -69,6 +71,10 @@ pub struct Settings {
     pub env_auto_hide: bool,
     pub env_redact: bool,
     pub env_shell_secrets: bool,
+    /// Tell me when an agent finishes while Euphoria is in the background.
+    pub notify: bool,
+    /// Ask GitHub once a day for a newer version. None: not asked yet, so nothing is sent.
+    pub update_check: Option<bool>,
 }
 
 impl Default for Settings {
@@ -85,6 +91,8 @@ impl Default for Settings {
             env_auto_hide: true,
             env_redact: true,
             env_shell_secrets: false,
+            notify: true,
+            update_check: None,
         }
     }
 }
@@ -151,7 +159,18 @@ pub struct McpMeta {
     pub excluded: Option<Vec<String>>,
 }
 
-/// Shared by skills and MCP servers: is `name` meant to reach this account?
+/// A plugin every account should have (keyed by `name@marketplace`), and where its marketplace is.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginMeta {
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded: Option<Vec<String>>,
+}
+
+/// Shared by skills, MCP servers and plugins: is `name` meant to reach this account?
 pub fn wanted(disabled: Option<bool>, excluded: &Option<Vec<String>>, account_id: &str) -> bool {
     !disabled.unwrap_or(false) && !excluded.as_ref().is_some_and(|e| e.iter().any(|x| x == account_id))
 }
@@ -169,6 +188,9 @@ pub struct EuphoriaState {
     pub skill_meta: IndexMap<String, SkillMeta>,
     pub mcp_meta: IndexMap<String, McpMeta>,
     pub managed_mcp: IndexMap<String, Vec<String>>,
+    pub plugin_meta: IndexMap<String, PluginMeta>,
+    /// Plugins Euphoria installed in each account, so it only ever uninstalls its own.
+    pub managed_plugins: IndexMap<String, Vec<String>>,
     pub imported_once: bool,
     pub secret_vars: Vec<SecretVarMeta>,
 }
